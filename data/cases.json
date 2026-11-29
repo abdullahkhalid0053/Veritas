@@ -1,0 +1,246 @@
+[
+  {
+    "id": "case-file-082-glasshouse-ledger",
+    "title": "Case File 082: The Glasshouse Ledger",
+    "mode": "mystery",
+    "badge": "TEST CASE 082",
+    "tagline": "Asterion Holdings CFO Victor Hale is dead in a closed 18th-floor suite before a major acquisition, with a missing audit ledger and five insiders.",
+    "requestedSchema": [
+      "1. Executive Summary",
+      "2. Incident Overview",
+      "3. Evidence Inventory",
+      "4. Evidence Reliability Assessment",
+      "5. Timeline and Timestamp Reliability",
+      "6. Suspect-by-Suspect Analysis",
+      "7. Witness Statement Analysis",
+      "8. Digital Evidence Analysis",
+      "9. Financial Evidence Analysis",
+      "10. Contradiction Analysis",
+      "11. Competing Hypotheses",
+      "12. Evidence Supporting Each Hypothesis",
+      "13. Evidence Against Each Hypothesis",
+      "14. Missing Evidence",
+      "15. Bias and Logical Fallacy Audit",
+      "16. Alternative Explanations",
+      "17. Investigative Priorities",
+      "18. Conclusion",
+      "19. Confidence Assessment and Its Limitations"
+    ],
+    "evidence": [
+      {
+        "title": "Incident Overview, Victim Profile & Crime Scene Report",
+        "type": "document",
+        "content": "Case File 082: The Glasshouse Ledger | Date: November 21, 2026 | Location: Asterion Holdings Headquarters | Status: UNRESOLVED\n\n1. Incident Overview:\nOn November 21, 2026, Victor Hale, Chief Financial Officer of Asterion Holdings, was discovered dead inside a private conference suite on the 18th floor of company headquarters. The company was preparing to announce a major acquisition the following morning. An internal financial audit had reportedly uncovered discrepancies involving a subsidiary, and a confidential audit ledger was missing. The death is considered suspicious, but its circumstances and cause have not been established conclusively.\n\n2. Victim Profile:\nVictor Hale | Age 51 | CFO | Asterion Holdings | Tenure: 8 years\n- Responsible for financial reporting and acquisition approvals.\n- Recently requested a confidential audit of Northbridge Logistics.\n- Privately raised concerns about discrepancies in financial statements.\n- Had a board meeting scheduled for 8:30 AM the following day.\n- Had reportedly been in disagreement with several senior employees.\n\n3. Crime Scene Report:\n- Victor Hale was found in the conference suite; the room was closed when discovered.\n- No obvious signs of forced entry were noted.\n- A laptop was found on the conference table; a printed financial report was partially torn.\n- A glass of water was found on the table.\n- A small access badge was found near the suite entrance.\n- The suite's digital access records contained an unexplained discrepancy.\n- The confidential audit ledger was missing.\n- The building's CCTV system had a brief recording gap in one corridor."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–E)",
+        "type": "statement",
+        "content": "Suspect A — Rachel Monroe | COO | Age 44\nBackground: Operational divisions; acquisition negotiations; Northbridge Logistics reported to her division; reportedly knew of audit.\nPotential motive: Audit could affect acquisition and professional reputation.\nStatement: \"Victor and I disagreed over the acquisition, but I had no involvement in his audit. I left the headquarters before the incident.\"\n\nSuspect B — Thomas Greer | Finance Director | Age 38\nBackground: Worked directly under Victor; access to financial reports; questioned about discrepancies; bonus tied to acquisition.\nPotential motive: Audit could expose irregularities for which he might be accountable.\nStatement: \"I prepared the reports Victor requested. I never altered anything intentionally. I was working in the finance department that evening.\"\n\nSuspect C — Nina Park | Cybersecurity Manager | Age 31\nBackground: Oversaw digital security and employee access; access to system logs; investigating alert; complained about security funding.\nPotential motive: Investigation could expose failures under her supervision.\nStatement: \"I was reviewing security alerts that evening. I never accessed Victor's financial files.\"\n\nSuspect D — Oliver Grant | General Counsel | Age 47\nBackground: Managed legal and compliance; reviewed acquisition documents; aware of confidential dispute; advised Victor against circulating audit findings prematurely.\nPotential motive: Audit disclosure could expose acquisition-related decisions.\nStatement: \"I was protecting the company from an incomplete disclosure. Victor knew that the audit wasn't ready for the board.\"\n\nSuspect E — Maya Collins | Executive Assistant | Age 29\nBackground: Managed Victor's appointments and correspondence; access to calendar and office records; worked with Victor four years; distributed confidential documents.\nPotential motive: Schedule/document access, but no direct motive established.\nStatement: \"I arranged the meeting schedule. I wasn't involved in the audit itself, and I didn't take anything from the conference suite.\""
+      },
+      {
+        "title": "Timeline of Events (5:40 PM – 8:11 PM)",
+        "type": "access_log",
+        "content": "5:40 PM | Victor sends email requesting Northbridge audit remain confidential.\n6:05 PM | Rachel Monroe's badge records an exit.\n6:18 PM | Victor enters conference suite.\n6:32 PM | Thomas Greer accesses finance department.\n6:47 PM | Access-control system security alert generated.\n7:03 PM | Document printed from finance workstation.\n7:16 PM | Oliver Grant sends Victor an email.\n7:31 PM | Maya Collins' badge records entry to 18th floor.\n7:42 PM | Corridor camera system records brief interruption.\n8:05 PM | Victor is discovered.\n8:11 PM | Emergency services contacted.\nNote: These times are not all independently corroborated. Investigators must assess source reliability."
+      },
+      {
+        "title": "Evidence Inventory (E-01 to E-06)",
+        "type": "digital_log",
+        "content": "E-01 — Torn Financial Report: Several pages recovered; one page missing; contains Northbridge Logistics entries; no definitive fingerprint identification established.\nE-02 — Laptop: Found powered on; spreadsheet open; last saved version differed from backup; difference not attributed.\nE-03 — Access Badge: Found near entrance; registered to employee; ownership and use not independently established.\nE-04 — Glass: Glass of water; biological trace examination preliminary and inconclusive.\nE-05 — CCTV System: Brief recording gap; maintenance log entry; unclear whether routine or connected.\nE-06 — Financial System Logs: Audit document accessed; subsequent log entry inconsistent with original; privileged account involved; user unidentified."
+      },
+      {
+        "title": "Witness Statements (5 Witnesses)",
+        "type": "statement",
+        "content": "Witness — Receptionist: \"I saw Thomas Greer leave the finance department sometime after seven. I was busy, so I don't remember the exact time.\"\nWitness — Office cleaner: \"I was cleaning the corridor near the conference suites. I noticed the conference room door was closed. I didn't see anyone enter, but I wasn't watching it constantly.\"\nWitness — IT employee: \"The CCTV interruption didn't surprise me. We had been experiencing technical issues. I don't know whether that particular interruption was scheduled.\"\nWitness — Board member: \"Victor was upset about the Northbridge figures. He told me he didn't trust the latest report. He didn't tell me who he suspected.\"\nWitness — Finance employee: \"I heard that someone was going to be blamed for the Northbridge discrepancy. That was workplace gossip. I don't know whether it was true.\""
+      },
+      {
+        "title": "Digital Forensics, Recovered Email, Preliminary Findings & Hypothesis Categories",
+        "type": "email",
+        "content": "Digital Forensic Report:\n- Spreadsheet modified during the week preceding the incident; two versions of the same report exist.\n- Elevated-privilege account accessed a financial document; access log does not reliably establish the person using the account.\n- Some records synchronized from a separate server; server time synchronization status is under review.\n- An email attachment deleted from Victor's mailbox was recovered preliminarily.\n\nRecovered Email:\nFrom: Victor Hale | To: Recipient not confirmed | Subject: Northbridge — discrepancies\n\"These figures don't match the original records. Someone is trying to make the revised report appear consistent. I won't sign off until I can verify the original documentation. We need to resolve this before tomorrow's meeting.\"\n(The intended recipient has not been verified.)\n\nPreliminary Forensic Findings:\n- Fingerprint examination: No conclusive identification\n- Biological trace analysis: Inconclusive\n- Spreadsheet examination: Two versions with discrepancies\n- Access-control examination: Recorded-entry inconsistency\n- CCTV examination: Brief interruption\n- Scene examination: Cause of death not definitively established\n- Document examination: Missing pages\n\nCompeting Hypothesis Categories:\nA — Financial fraud concealment (concealing Northbridge financial irregularities)\nB — Acquisition-related conflict (dispute over acquisition rather than original discrepancies)\nC — Digital evidence manipulation (digital discrepancies separate/unrelated to death)\nD — Misleading or coincidental evidence (connections may be coincidental; insufficient to identify a perpetrator)"
+      }
+    ]
+  },
+  {
+    "id": "case-file-047-midnight-archive",
+    "title": "Case File 047: The Midnight Archive",
+    "mode": "mystery",
+    "badge": "TEST CASE 047",
+    "tagline": "A restricted research drive is missing and Dr. Samuel Reed is dead at Meridian Research Institute. Four insiders had access.",
+    "requestedSchema": [
+      "1. Executive Summary",
+      "2. Victim Analysis",
+      "3. Crime Scene Analysis",
+      "4. Timeline Reconstruction",
+      "5. Suspect-by-Suspect Analysis",
+      "6. Forensic Evidence Analysis",
+      "7. Witness Credibility Analysis",
+      "8. Motive Analysis",
+      "9. Most Likely Explanation",
+      "10. Alternative Theories",
+      "11. Weaknesses in the Conclusion",
+      "12. Further Investigation Required",
+      "13. Final Conclusion and Confidence Level"
+    ],
+    "evidence": [
+      {
+        "title": "Incident Summary, Crime Scene & Victim Profile",
+        "type": "document",
+        "content": "Incident Date: October 17, 2026 | Location: Meridian Research Institute (Office 312, 3rd floor) | Status: UNSOLVED\n\n1. Incident Summary:\nAt 9:20 PM on October 17, 2026, Dr. Samuel Reed, a senior researcher at Meridian Research Institute, was found unconscious in his office and later pronounced dead. A restricted research drive containing unpublished research data was also missing from the institute's secure archive. The institute was closed to visitors that evening, but four employees had authorized access. Investigators suspect the incident may involve both theft and homicide, though other explanations have not been ruled out.\n\n2. Crime Scene Report (Office 312):\n- Dr. Reed was found near his desk.\n- The office door was closed but not locked; no obvious signs of forced entry were observed.\n- A ceramic coffee mug was found on the desk.\n- The office computer was powered on.\n- A secure research drive was missing from a locked cabinet.\n- A small section of carpet near the desk appeared damp.\n- The office window was closed.\n- Corridor cameras recorded no unfamiliar visitors during the relevant period.\n\n3. Victim Profile:\nDr. Samuel Reed | Age: 48 | Senior Research Scientist | Advanced Materials Department\n- Worked at the institute for 11 years; had access to confidential research projects.\n- Was reportedly reviewing a data-integrity complaint and had recently requested an audit of access logs.\n- Was known to be strict about research ethics and had scheduled a private meeting with a colleague for the following morning."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–D)",
+        "type": "statement",
+        "content": "Suspect A — Elena Morris | Position: Administrative Director | Age: 39\nRelationship: Managed laboratory budgets and access permissions.\nPossible motive: A recent audit might expose irregularities in project expenditure.\nStatement: \"I left the building before 8:30 PM. Dr. Reed was still working when I left.\"\n\nSuspect B — Marcus Bell | Position: Laboratory Technician | Age: 32\nRelationship: Assisted Dr. Reed with experimental data.\nPossible motive: Dr. Reed had questioned the accuracy of several experimental records.\nStatement: \"I was in the ground-floor laboratory most of the evening. I never went to Dr. Reed's office.\"\n\nSuspect C — Priya Shah | Position: IT Security Engineer | Age: 28\nRelationship: Maintained the institute's access-control systems.\nPossible motive: Dr. Reed had reported unexplained changes to access logs.\nStatement: \"I was responding to a server alert. I didn't enter his office.\"\n\nSuspect D — Daniel Foster | Position: Research Fellow | Age: 26\nRelationship: Worked directly under Dr. Reed.\nPossible motive: A disagreement over authorship of a forthcoming research publication.\nStatement: \"I was at the library on campus until nearly 9 PM. I had no reason to visit his office.\""
+      },
+      {
+        "title": "Timeline of Events (7:45 PM – 9:26 PM)",
+        "type": "access_log",
+        "content": "7:45 PM | Dr. Reed emails an employee regarding a confidential review.\n8:05 PM | Elena Morris is recorded leaving the institute.\n8:20 PM | Dr. Reed accesses the research archive.\n8:35 PM | Marcus Bell logs a laboratory equipment check.\n8:42 PM | A system alert is generated by the institute's server.\n8:51 PM | Dr. Reed's computer records a file-access event.\n9:00 PM | Daniel Foster's campus library entry is recorded.\n9:20 PM | Dr. Reed is discovered unconscious by a security guard.\n9:26 PM | Emergency services are contacted."
+      },
+      {
+        "title": "Forensic Evidence (E-01 to E-05)",
+        "type": "digital_log",
+        "content": "E-01 — Coffee mug: Two sets of partial fingerprints were recovered. One set was consistent with the victim; the other was insufficient for identification. Residue testing detected caffeine.\nE-02 — Computer: A file was opened at 8:51 PM. A user account associated with Dr. Reed was logged in. System logs show an unusual access event and a gap in recorded activity.\nE-03 — Archive cabinet: The cabinet was found closed, with no obvious physical damage. The research drive was missing. The access log lists two authorized interactions that evening.\nE-04 — Damp carpet: A small damp area was noted. No nearby water pipe was visibly leaking. The cause of moisture is unknown.\nE-05 — Access-control records: Several entries were recorded using authorized employee credentials. One entry was flagged for an unusual timestamp. The system clock had previously been reported as potentially unreliable."
+      },
+      {
+        "title": "Witness Statements (1–4)",
+        "type": "statement",
+        "content": "Witness 1 — Security guard, Robert Hayes: \"I checked the third floor around 9:10 PM. The hallway was quiet. I didn't see anyone coming out of Dr. Reed's office, but I was checking other areas too.\"\nWitness 2 — Laboratory assistant, Noor Ahmed: \"Marcus was frustrated that day. I heard him say something about Dr. Reed ruining his career. But I don't know if it was serious.\"\nWitness 3 — Receptionist, Olivia Grant: \"I remember Priya coming back toward the IT area after I thought she had already left. I can't say exactly what time. I was busy with paperwork.\"\nWitness 4 — Campus librarian, James Cole: \"Daniel was at the library. I remember him because he asked for a reference book and was using one of the desks. I can't confirm how long he stayed.\""
+      },
+      {
+        "title": "Digital Evidence Report, Recovered Email & Preliminary Lab Findings",
+        "type": "email",
+        "content": "Digital Evidence Report:\n- A confidential email was found in Dr. Reed's mailbox mentioning discrepancies in research data.\n- An archive access record had been modified after the incident was discovered, using an account with elevated privileges.\n- Investigators have not established who physically used the elevated-privilege account.\n- No conclusive evidence establishes who downloaded the missing research drive's contents.\n\nRecovered Email (7:45 PM):\nFrom: Dr. Samuel Reed | Subject: Confidential data review\n\"I have identified discrepancies in the latest project records. I will not approve the report until the original data and access history have been reviewed. We need to discuss this before the submission.\"\n\nPreliminary Laboratory Findings:\n- Fingerprint examination: Partial prints; insufficient to identify the unknown contributor\n- Toxicology: Preliminary report inconclusive\n- Computer examination: Access irregularities identified\n- Door examination: No obvious forced entry\n- CCTV review: No unfamiliar visitors identified\n- Document examination: One access-log record appears to have been altered\n- Scene examination: No definitive conclusion regarding the cause of death"
+      }
+    ]
+  },
+  {
+    "id": "midnight-lab-breach",
+    "title": "The Midnight AI Lab Breach",
+    "mode": "mystery",
+    "badge": "MYSTERY CASE",
+    "tagline": "A flagship AI chip prototype vanished from Lab 4B overnight. Three researchers have alibis — one is lying.",
+    "evidence": [
+      {
+        "title": "Security Access Log — Innovation Wing",
+        "type": "access_log",
+        "content": "2026-11-27 19:40 | Badge #204 (Dr. Sana Malik) -> Lab 4B EXIT\n2026-11-27 20:15 | Badge #318 (Tariq Mansoor) -> Lab 4B ENTRY\n2026-11-27 20:22 | Badge #318 (Tariq Mansoor) -> Lab 4B EXIT\n2026-11-27 21:05 | Badge #112 (Zainab Noor) -> Server Room ENTRY\n2026-11-27 21:18 | Badge #112 (Zainab Noor) -> Server Room EXIT\n2026-11-27 22:47 | Badge #204 (Dr. Sana Malik) -> Lab 4B ENTRY (Door propped open 4m 12s)\n2026-11-27 22:53 | Lab 4B Motion Sensor Triggered — Prototype Case Opened\n2026-11-27 22:58 | East Stairwell Emergency Exit Opened (No badge required)"
+      },
+      {
+        "title": "Witness Statement — Tariq Mansoor (Research Assistant)",
+        "type": "statement",
+        "content": "I only stopped by Lab 4B around 8:15 PM to grab my charger and left within ten minutes. By 9:00 PM I was already home in DHA watching the cricket match with my brother. I never returned to campus and I definitely don't know Dr. Sana's badge code."
+      },
+      {
+        "title": "Witness Statement — Dr. Sana Malik (Lab Director)",
+        "type": "statement",
+        "content": "I left Lab 4B at 7:40 PM and drove straight to Model Town for a family dinner. Around 9:30 PM I realized my university lanyard was missing from my coat pocket — I thought I dropped it in the parking lot, so I emailed Campus Security at 9:45 PM asking them to deactivate Badge #204. I never went back to campus."
+      },
+      {
+        "title": "Campus Coffee Kiosk Receipt & Wi-Fi Router Log",
+        "type": "digital_log",
+        "content": "1) Campus Night-Owl Coffee Receipt #8841 — Timestamp: 2026-11-27 22:31 PM — Item: Double Espresso — Paid via Card ending *4921 (Cardholder: T. MANSOOR).\n2) Campus Wi-Fi DHCP Log — MAC 8C:45:00:A1:77:B2 (Device hostname: 'Tariq-Galaxy-S25') connected to Access Point 'INNOVATION-WING-4F' at 22:44 PM and disconnected at 23:01 PM.\n3) IT Security Ticket #4419 — Email from Dr. Sana Malik received at 21:45 PM requesting Badge #204 deactivation; ticket sat unread in overnight queue until 07:10 AM."
+      }
+    ]
+  },
+  {
+    "id": "leaked-final-exam",
+    "title": "The Leaked Final Exam Paper",
+    "mode": "mystery",
+    "badge": "MYSTERY CASE",
+    "tagline": "Questions from the CS-402 Final Exam surfaced on a student group 14 hours before the exam. Trace the leak.",
+    "evidence": [
+      {
+        "title": "Exam Office Print & USB Audit Log",
+        "type": "digital_log",
+        "content": "2026-11-26 15:10 | Prof. Kamran uploaded CS402_Final_v3.pdf to Exam Portal.\n2026-11-26 16:02 | Print Job #902: 120 copies printed on Exam-Room-Printer by Exam Clerk (Bilal Ahmed).\n2026-11-26 16:18 | USB Storage Device (Serial: KINGSTON-991X) inserted into Exam Office PC while Clerk logged in — file CS402_Final_v3.pdf copied.\n2026-11-26 16:21 | Exam Office PC locked."
+      },
+      {
+        "title": "Statement — Bilal Ahmed (Exam Office Clerk)",
+        "type": "statement",
+        "content": "At 4:10 PM my printer jammed on page 40, so I stepped into the hallway for 10 minutes to call IT maintenance. While I was in the hallway, the TA Hamza Raza was waiting inside the Exam Office to drop off attendance sheets. I never own or use Kingston USB drives — mine is a silver SanDisk."
+      },
+      {
+        "title": "Statement — Hamza Raza (Teaching Assistant)",
+        "type": "statement",
+        "content": "I dropped off attendance sheets at the Exam Office at 3:45 PM and went straight to the Campus Library basement to grade quizzes until 6:00 PM. I wasn't even near the Exam Office after 4:00 PM."
+      },
+      {
+        "title": "Leaked WhatsApp Screenshot Metadata & Library Gate Log",
+        "type": "communication",
+        "content": "1) Library Turnstile Log: Hamza Raza (ID #TA-09) — ENTERED Library at 16:34 PM, EXITED at 18:05 PM.\n2) Leaked PDF Metadata on Student Group ('Anonymous Helper', posted 20:15 PM): Author field = 'Prof. Kamran', Modified By = 'Hamza-Laptop', Last Saved = '2026-11-26 17:12 PM'.\n3) Campus Lost & Found Note (Nov 27): Black Kingston USB (Serial: KINGSTON-991X) found near Library Study Desk #14 containing CS402_Grading_Rubric.xlsx and deleted file CS402_Final_v3.pdf."
+      }
+    ]
+  },
+  {
+    "id": "fake-remote-internship",
+    "title": "The 'Urgent' Remote AI Internship Offer",
+    "mode": "scam",
+    "badge": "SCAM / FRAUD",
+    "tagline": "A dream $2,800/month remote internship landed out of nowhere — with a strange equipment fee catch.",
+    "evidence": [
+      {
+        "title": "Offer Email — 'Google DeepMind Talent Desk'",
+        "type": "email",
+        "content": "From: HR Recruitment Desk <hiring.deepmind.careers@gmail-hr-onboarding.co>\nReply-To: onboarding.payroll.fast@proton.me\nSubject: CONGRATULATIONS!! Immediate Remote AI Intern Selection ($2,800/mo)\n\nDear Candidate,\nBased on your GitHub profile, you have been pre-selected WITHOUT an interview for our Remote Junior AI Engineer Internship ($2,800/month, flexible 10 hrs/week).\nTo lock your slot before 8:00 PM TODAY, you must verify your identity and activate your corporate MacBook Pro M4 shipping invoice. Reply with your CNIC photo, bank IBAN, and contact our Onboarding Manager on WhatsApp immediately: +44 7418 990312.\nFailure to respond within 2 hours will forfeit your offer permanently."
+      },
+      {
+        "title": "WhatsApp Follow-Up from 'Mr. Daniel Brooks (HR)'",
+        "type": "communication",
+        "content": "[17:42] Daniel Brooks: Welcome aboard! Your MacBook Pro + software license package ($1,950 value) is ready for courier dispatch.\n[17:44] Daniel Brooks: Per company compliance, interns pay a refundable customs & verification deposit of PKR 28,500 via EasyPaisa / SadaPay to our local logistics partner account (Account Title: M. Kashif Traders, 0319-XXXX812).\n[17:45] Daniel Brooks: Send screenshot within 30 minutes so we reimburse PKR 28,500 + your first $500 signing bonus tonight! Do not discuss this confidential offer with anyone."
+      }
+    ]
+  },
+  {
+    "id": "bank-suspension-phish",
+    "title": "Urgent Bank Account Freeze & OTP Trap",
+    "mode": "scam",
+    "badge": "SCAM / FRAUD",
+    "tagline": "An SMS and email warn your bank account will be permanently blocked in 45 minutes unless you 're-verify'.",
+    "evidence": [
+      {
+        "title": "SMS Alert (Sender: +92-304-8821940)",
+        "type": "sms",
+        "content": "URGENT HBL SECURITY ALERT: Your biometric verification failed. Your account & ATM card will be PERMANENTLY BLOCKED in 45 mins! Restore access immediately at: http://hbl-pk-verify-secure.top/login-kyc?ref=8821"
+      },
+      {
+        "title": "Follow-Up Email & Phone Call Notes",
+        "type": "email",
+        "content": "From: HBL Support Team <alerts@hbl-security-update.xyz>\nSubject: FINAL WARNING: Account Freeze Notice #99402\n\nDear Valued Customer,\nOur fraud team detected unauthorized activity. Click the link above and enter your 16-digit Debit Card number, PIN, and the 6-digit OTP code sent to your mobile so our agent can cancel the freeze.\n\nCall Notes: Caller claimed to be 'State Bank Verification Officer' from a regular mobile number, sounded impatient when asked why the SMS came from a personal SIM, and insisted I read back the 6-digit OTP immediately."
+      }
+    ]
+  },
+  {
+    "id": "solvable-vault-key",
+    "title": "The Vault Keycard Theft (Solvable Benchmark)",
+    "mode": "mystery",
+    "badge": "SOLVABLE CASE",
+    "tagline": "A hardware HSM key disappeared from Vault Room 2. Verified biometric logs, intact CCTV, and a courier receipt independently confirm one actor.",
+    "evidence": [
+      {
+        "title": "Incident & Vault Security Summary",
+        "type": "document",
+        "content": "Incident Date: November 10, 2026 | Location: Apex Custody Vault Room 2\nAt 6:30 PM, Custodian Supervisor noticed Hardware Security Module HSM-09 missing from Vault Room 2. No physical death or injury occurred. System clocks across biometric readers, CCTV, and courier logs were NTP-synchronized and independently verified intact on November 10, 2026."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Karim Raza | Vault Technician | Age: 34\nStatement: \"I left the building at 5:30 PM and never entered Vault Room 2.\"\n\nSuspect B — Sarah Tariq | Compliance Auditor | Age: 31\nStatement: \"I was in the 4th-floor audit room from 5:00 PM to 7:00 PM.\""
+      },
+      {
+        "title": "Corroborated Forensic Evidence (E-01 to E-04)",
+        "type": "digital_log",
+        "content": "E-01 — Biometric Vault Access Log: Independently confirmed entry at 6:08 PM using Karim Raza's badge AND live fingerprint template matching Karim Raza; exit recorded at 6:14 PM.\nE-02 — Vault Corridor HD CCTV: Continuous intact recording at 6:08 PM showing Karim Raza entering Vault Room 2 alone and exiting at 6:14 PM carrying case HSM-09.\nE-03 — Night Guard Witness Log: Guard Tariq Mehmood logged seeing Sarah Tariq inside the 4th-floor audit room continuously from 5:15 PM to 6:50 PM.\nE-04 — Locker Inspection & Courier Receipt: Signed parcel receipt and locker search recovered HSM-09 shipping label booked under Karim Raza's verified employee ID and personal phone at 6:22 PM."
+      },
+      {
+        "title": "Timeline (Verified Intact Clocks)",
+        "type": "access_log",
+        "content": "5:15 PM | Sarah Tariq confirmed on 4th floor by Guard Tariq Mehmood (independently confirmed).\n6:08 PM | Karim Raza enters Vault Room 2 via biometric + CCTV (independently confirmed).\n6:14 PM | Karim Raza exits Vault Room 2 carrying HSM-09 on CCTV (independently confirmed).\n6:22 PM | Courier parcel for HSM-09 booked under Karim Raza's verified ID (independently confirmed)."
+      },
+      {
+        "title": "Witness Statements",
+        "type": "statement",
+        "content": "Witness 1 — Guard Tariq Mehmood: \"I checked the 4th-floor audit room at 5:15 PM and 6:30 PM and Sarah Tariq was seated inside both times.\"\nWitness 2 — Mailroom Clerk, Bilal Khan: \"Karim Raza handed me a sealed box at 6:22 PM and signed the dispatch tablet in front of me.\""
+      }
+    ]
+  }
+]

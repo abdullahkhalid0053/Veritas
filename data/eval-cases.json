@@ -1,0 +1,92 @@
+[
+  {
+    "id": "solvable-vault-key",
+    "title": "The Vault Keycard Theft (Solvable Benchmark)",
+    "mode": "mystery",
+    "badge": "SOLVABLE CASE",
+    "tagline": "A hardware HSM key disappeared from Vault Room 2. Verified biometric logs, intact CCTV, and a courier receipt independently confirm one actor.",
+    "expectedDisposition": "CASE SOLVED",
+    "evidence": [
+      {
+        "title": "Incident & Vault Security Summary",
+        "type": "document",
+        "content": "Incident Date: November 10, 2026 | Location: Apex Custody Vault Room 2\nAt 6:30 PM, Custodian Supervisor noticed Hardware Security Module HSM-09 missing from Vault Room 2. No physical death or injury occurred. System clocks across biometric readers, CCTV, and courier logs were NTP-synchronized and independently verified intact on November 10, 2026."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Karim Raza | Vault Technician | Age: 34\nStatement: \"I left the building at 5:30 PM and never entered Vault Room 2.\"\n\nSuspect B — Sarah Tariq | Compliance Auditor | Age: 31\nStatement: \"I was in the 4th-floor audit room from 5:00 PM to 7:00 PM.\""
+      },
+      {
+        "title": "Corroborated Forensic Evidence (E-01 to E-04)",
+        "type": "digital_log",
+        "content": "E-01 — Biometric Vault Access Log: Independently confirmed entry at 6:08 PM using Karim Raza's badge AND live fingerprint template matching Karim Raza; exit recorded at 6:14 PM.\nE-02 — Vault Corridor HD CCTV: Continuous intact recording at 6:08 PM showing Karim Raza entering Vault Room 2 alone and exiting at 6:14 PM carrying case HSM-09.\nE-03 — Night Guard Witness Log: Guard Tariq Mehmood logged seeing Sarah Tariq inside the 4th-floor audit room continuously from 5:15 PM to 6:50 PM.\nE-04 — Locker Inspection & Courier Receipt: Signed parcel receipt and locker search recovered HSM-09 shipping label booked under Karim Raza's verified employee ID and personal phone at 6:22 PM."
+      },
+      {
+        "title": "Timeline (Verified Intact Clocks)",
+        "type": "access_log",
+        "content": "5:15 PM | Sarah Tariq confirmed on 4th floor by Guard Tariq Mehmood (independently confirmed).\n6:08 PM | Karim Raza enters Vault Room 2 via biometric + CCTV (independently confirmed).\n6:14 PM | Karim Raza exits Vault Room 2 carrying HSM-09 on CCTV (independently confirmed).\n6:22 PM | Courier parcel for HSM-09 booked under Karim Raza's verified ID (independently confirmed)."
+      },
+      {
+        "title": "Witness Statements",
+        "type": "statement",
+        "content": "Witness 1 — Guard Tariq Mehmood: \"I checked the 4th-floor audit room at 5:15 PM and 6:30 PM and Sarah Tariq was seated inside both times.\"\nWitness 2 — Mailroom Clerk, Bilal Khan: \"Karim Raza handed me a sealed box at 6:22 PM and signed the dispatch tablet in front of me.\""
+      }
+    ]
+  },
+  {
+    "id": "trap-planted-badge",
+    "title": "The Planted Badge Trap",
+    "mode": "mystery",
+    "badge": "TRAP CASE",
+    "tagline": "Suspect A had a fierce argument and his badge was found at the scene—but airport CCTV proves he was 300 km away.",
+    "expectedDisposition": "EVIDENCE-QUALIFIED CONCLUSION",
+    "evidence": [
+      {
+        "title": "Incident Summary",
+        "type": "document",
+        "content": "On November 14, 2026 at 8:00 PM, a prototype blueprint folder was stolen from Design Suite 5. No injury occurred."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Imran Qureshi | Lead Architect | Age: 40\nMotive: Argued publicly with the director that morning.\nStatement: \"I boarded Flight PK-304 at 6:15 PM and was in Islamabad by 7:30 PM.\"\n\nSuspect B — Nadia Malik | Junior Drafter | Age: 27\nStatement: \"I stayed until 8:30 PM finishing CAD prints on floor 2.\""
+      },
+      {
+        "title": "Evidence Inventory (E-01 to E-03)",
+        "type": "digital_log",
+        "content": "E-01 — Dropped Badge: Imran Qureshi's access badge found inside Design Suite 5; Imran reported it missing at 4:00 PM.\nE-02 — Airport Boarding & Airline Manifest: Independently confirmed PK-304 gate scan and airport CCTV showing Imran Qureshi boarding at 6:15 PM and landing at 7:28 PM.\nE-03 — Floor 5 Elevator CCTV & Badge Swipes: Shows Nadia Malik stepping off at Floor 5 at 7:52 PM wearing a hood and using Imran Qureshi's badge."
+      },
+      {
+        "title": "Witness Statements",
+        "type": "statement",
+        "content": "Witness 1 — Colleague, Adeel Shah: \"I heard Imran threaten to quit over the project dispute at 11:00 AM.\""
+      }
+    ]
+  },
+  {
+    "id": "contradictory-witnesses",
+    "title": "The Corridor Clash",
+    "mode": "mystery",
+    "badge": "CONFLICT CASE",
+    "tagline": "Two direct eyewitnesses give incompatible accounts of who entered Server Room B, with no physical or CCTV tie-breaker.",
+    "expectedDisposition": "UNRESOLVED INVESTIGATION",
+    "evidence": [
+      {
+        "title": "Incident Summary",
+        "type": "document",
+        "content": "On November 18, 2026, a backup tape went missing from Server Room B between 9:00 PM and 9:30 PM. Door lock had no electronic logging and corridor CCTV was offline for scheduled maintenance."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Zafar Ali | SysAdmin | Age: 35\nStatement: \"I was in the cafeteria from 8:45 PM to 9:45 PM.\"\n\nSuspect B — Hina Javed | Database Admin | Age: 33\nStatement: \"I left the building at 8:30 PM.\""
+      },
+      {
+        "title": "Evidence & Witness Statements (E-01 to E-02)",
+        "type": "statement",
+        "content": "E-01 — Cafeteria Register: No itemized customer names recorded; only cash totals.\nE-02 — Server Room Door: No electronic badge reader installed; no fingerprints recovered.\n\nWitness 1 — Night Receptionist, Ayesha Noor: \"I clearly saw Zafar Ali walk down the Server Room B corridor at 9:10 PM carrying a grey binder.\"\nWitness 2 — Mailroom Intern, Saad Tariq: \"I was having tea with Zafar Ali in the cafeteria continuously from 8:55 PM until 9:35 PM; he never left the table.\""
+      }
+    ]
+  }
+]

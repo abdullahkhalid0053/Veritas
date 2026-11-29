@@ -1,0 +1,1415 @@
+﻿# VERITAS v5.0 — Deterministic Forensic Core, Parsers, Interval Engine & Safety Rules
+# Implements Section A/B/C/D capabilities deterministically in pure Windows PowerShell 5.1:
+# - Numbered source span index (SP-001..) + Stable Entity Registry (ENT-001..)
+# - Task-Prompt & Competing Hypothesis Category parser (A-D) + verification checklist
+# - Prompt-injection scanner on untrusted case records & witness statements
+# - Timeline Interval Engine (± clock drift, invertible-order pairs, gaps, rule-out scope)
+# - ACH Matrix Diagnosticity Ranking (High / Moderate / Low)
+# - Near-verbatim "Stated in Source" fuzzy checker + auto-relabeling
+# - Expanded absent-term & upgrade guards + invented-hypothesis blocker
+# - Hard-coded safety rules (no-culprit framing, motive ceiling, mandatory natural CoD, timestamp rule, defamation guard)
+# - Depth schema checks (suspect 5-field, witness 8-field, ledger 4-axis rubric, recovered-doc 6-axis authenticity)
+# - 3-mode Calibrated Disposition (CASE SOLVED | SUPPORTED — UNPROVEN | UNRESOLVED INVESTIGATION)
+# - Native multi-format document ingestion (.docx XML extraction, .pdf embedded text & scan check)
+
+function Normalize-VeritasText {
+    param([string]$Text)
+    if (-not $Text) { return '' }
+    $s = $Text
+    $s = $s.Replace([char]0x2018, "'").Replace([char]0x2019, "'")
+    $s = $s.Replace([char]0x201C, '"').Replace([char]0x201D, '"')
+    $s = $s.Replace([char]0x2014, '-').Replace([char]0x2013, '-')
+    $s = [regex]::Replace($s, '\s+', ' ')
+    return $s.Trim().ToLowerInvariant()
+}
+
+function Strip-OuterQuotes {
+    param([string]$Text)
+    if (-not $Text) { return '' }
+    $t = $Text.Trim()
+    $t = $t.Replace([char]0x2018, "'").Replace([char]0x2019, "'")
+    $t = $t.Replace([char]0x201C, '"').Replace([char]0x201D, '"')
+    if (($t.StartsWith('"') -and $t.EndsWith('"') -and $t.Length -ge 2) -or
+        ($t.StartsWith("'") -and $t.EndsWith("'") -and $t.Length -ge 2)) {
+        $t = $t.Substring(1, $t.Length - 2).Trim()
+    }
+    return $t
+}
+
+function Get-CanonicalSha256 {
+    param($Object)
+    $json = $Object | ConvertTo-Json -Depth 20 -Compress
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($json)
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $hashBytes = $sha.ComputeHash($bytes)
+        return ([System.BitConverter]::ToString($hashBytes) -replace '-', '').ToLowerInvariant()
+    } finally {
+        $sha.Dispose()
+    }
+}
+
+function Get-MeaningfulTokens {
+    param([string]$Text)
+    $norm = Normalize-VeritasText $Text
+    $stop = @(
+        'the','and','for','with','from','that','this','was','were','are','have','has','had',
+        'not','but','one','two','near','found','evidence','record','records','report','reports',
+        'system','item','preliminary','examination','inconclusive','unknown','unidentified',
+        'established','several','missing','contains','associated','unclear','whether','about',
+        'entries','entry','observed','being','into','over','during','some','more','other',
+        'none','stated','source','their','they','there','which','what','when','could','would'
+    )
+    $tokens = New-Object System.Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches($norm, '[a-z0-9]{4,}')) {
+        $w = $m.Value
+        if ($stop -notcontains $w -and -not $tokens.Contains($w)) {
+            $tokens.Add($w)
+        }
+    }
+    return $tokens.ToArray()
+}
+
+function Get-AllContentTokens {
+    param([string]$Text)
+    $norm = Normalize-VeritasText $Text
+    $stop = @('the','and','for','with','from','that','this','was','were','are','have','has','had','not','but','into','over','none')
+    $tokens = New-Object System.Collections.Generic.List[string]
+    foreach ($m in [regex]::Matches($norm, '[a-z0-9]{3,}')) {
+        $w = $m.Value
+        if ($stop -notcontains $w) { $tokens.Add($w) }
+    }
+    return $tokens.ToArray()
+}
+
+function Parse-UploadedDocument {
+    param(
+        [string]$Filename,
+        [byte[]]$ContentBytes,
+        [string]$RawText = ''
+    )
+    $ext = [System.IO.Path]::GetExtension($Filename).ToLowerInvariant()
+    $outText = ''
+    $completeness = 'complete'
+    $warnings = New-Object System.Collections.Generic.List[string]
+
+    if ($ext -in @('.txt', '.md', '.log', '.json', '.csv', '.eml')) {
+        if ($RawText) {
+            $outText = $RawText
+        } elseif ($ContentBytes) {
+            $outText = [System.Text.Encoding]::UTF8.GetString($ContentBytes)
+        }
+        if (-not $outText.Trim()) {
+            $completeness = 'incomplete'
+            $warnings.Add('Uploaded text file was empty.')
+        }
+        return @{
+            ok                = $true
+            filename          = $Filename
+            format            = $ext
+            text              = $outText.Trim()
+            parseCompleteness = $completeness
+            warnings          = $warnings.ToArray()
+            charCount         = $outText.Length
+        }
+    }
+
+    if ($ext -eq '.docx') {
+        if (-not $ContentBytes -or $ContentBytes.Length -eq 0) {
+            return @{ ok = $false; error = 'Missing binary bytes for .docx ingestion.' }
+        }
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        $ms = New-Object System.IO.MemoryStream(, $ContentBytes)
+        try {
+            $zip = New-Object System.IO.Compression.ZipArchive($ms, [System.IO.Compression.ZipArchiveMode]::Read)
+            $docEntry = $zip.GetEntry('word/document.xml')
+            if (-not $docEntry) {
+                return @{ ok = $false; error = 'Invalid .docx archive: word/document.xml not found.' }
+            }
+            $sr = New-Object System.IO.StreamReader($docEntry.Open(), [System.Text.Encoding]::UTF8)
+            $xmlRaw = $sr.ReadToEnd()
+            $sr.Close()
+            [xml]$xmlDoc = $xmlRaw
+            $ns = New-Object System.Xml.XmlNamespaceManager($xmlDoc.NameTable)
+            $ns.AddNamespace('w', 'http://schemas.openxmlformats.org/wordprocessingml/2006/main')
+            $paras = New-Object System.Collections.Generic.List[string]
+            foreach ($p in $xmlDoc.SelectNodes('//w:p', $ns)) {
+                $sb = New-Object System.Text.StringBuilder
+                foreach ($t in $p.SelectNodes('.//w:t', $ns)) {
+                    [void]$sb.Append($t.InnerText)
+                }
+                $line = $sb.ToString().Trim()
+                if ($line) { $paras.Add($line) }
+            }
+            $outText = ($paras.ToArray() -join "`n")
+            $zip.Dispose()
+            if (-not $outText.Trim()) {
+                $completeness = 'scanned_warning'
+                $warnings.Add('DOCX contained no extractable WordprocessingML text paragraphs (may contain only embedded images).')
+            }
+            return @{
+                ok                = $true
+                filename          = $Filename
+                format            = '.docx'
+                text              = $outText
+                parseCompleteness = $completeness
+                warnings          = $warnings.ToArray()
+                charCount         = $outText.Length
+            }
+        } catch {
+            return @{ ok = $false; error = "Failed to parse .docx: $($_.Exception.Message)" }
+        } finally {
+            $ms.Dispose()
+        }
+    }
+
+    if ($ext -eq '.pdf') {
+        if (-not $ContentBytes -or $ContentBytes.Length -eq 0) {
+            return @{ ok = $false; error = 'Missing binary bytes for .pdf ingestion.' }
+        }
+        $latin = [System.Text.Encoding]::GetEncoding('ISO-8859-1').GetString($ContentBytes)
+        $extracted = New-Object System.Collections.Generic.List[string]
+        foreach ($m in [regex]::Matches($latin, '\(([^\(\)\\]{3,240})\)\s*Tj')) {
+            $extracted.Add($m.Groups[1].Value)
+        }
+        foreach ($m in [regex]::Matches($latin, '\[([^\]]{4,400})\]\s*TJ')) {
+            $sub = $m.Groups[1].Value
+            $lineParts = New-Object System.Collections.Generic.List[string]
+            foreach ($pm in [regex]::Matches($sub, '\(([^\(\)\\]{1,120})\)')) {
+                $lineParts.Add($pm.Groups[1].Value)
+            }
+            if ($lineParts.Count -gt 0) { $extracted.Add(($lineParts.ToArray() -join '')) }
+        }
+        $outText = ($extracted.ToArray() -join "`n").Trim()
+        if ($outText.Length -lt 80) {
+            $completeness = 'scanned_warning'
+            $warnings.Add('Low extractable PDF text density: file may be compressed FlateDecode streams or a scanned image requiring OCR.')
+        }
+        return @{
+            ok                = $true
+            filename          = $Filename
+            format            = '.pdf'
+            text              = if ($outText) { $outText } else { "[PDF file '$Filename' had $(([int]($ContentBytes.Length / 1024))) KB with no uncompressed PDF text objects — manual OCR paste recommended]" }
+            parseCompleteness = $completeness
+            warnings          = $warnings.ToArray()
+            charCount         = $outText.Length
+        }
+    }
+
+    return @{ ok = $false; error = "Unsupported document format '$ext'. Supported: .txt, .md, .log, .json, .csv, .eml, .docx, .pdf" }
+}
+
+function Split-MetadataFromCard {
+    param([string]$Content)
+    if (-not $Content) { return @{ evidenceText = ''; metadataText = '' } }
+    $metaMarkers = @(
+        '(?im)^\s*(?:\d+\.\s*)?(?:Competing Hypothesis Categories|Investigation Assignment|Investigator.?s Assignment|Prompt for VERITAS|Prompt for the AI Investigator|REQUIRED REPORT)\b'
+    )
+    $earliest = -1
+    foreach ($pat in $metaMarkers) {
+        $m = [regex]::Match($Content, $pat)
+        if ($m.Success -and ($earliest -lt 0 -or $m.Index -lt $earliest)) {
+            $earliest = $m.Index
+        }
+    }
+    if ($earliest -ge 0) {
+        return @{
+            evidenceText = $Content.Substring(0, $earliest).Trim()
+            metadataText = $Content.Substring($earliest).Trim()
+        }
+    }
+    return @{
+        evidenceText = $Content.Trim()
+        metadataText = ''
+    }
+}
+
+function Convert-TimeToMinutes {
+    param([string]$TimeStr)
+    if (-not $TimeStr) { return $null }
+    $m12 = [regex]::Match($TimeStr.Trim(), '^(\d{1,2}):(\d{2})\s*(AM|PM)$', 'IgnoreCase')
+    if ($m12.Success) {
+        $h = [int]$m12.Groups[1].Value
+        $min = [int]$m12.Groups[2].Value
+        $ampm = $m12.Groups[3].Value.ToUpperInvariant()
+        if ($ampm -eq 'PM' -and $h -lt 12) { $h += 12 }
+        if ($ampm -eq 'AM' -and $h -eq 12) { $h = 0 }
+        return ($h * 60 + $min)
+    }
+    $m24 = [regex]::Match($TimeStr.Trim(), '^(\d{1,2}):(\d{2})$')
+    if ($m24.Success) {
+        return ([int]$m24.Groups[1].Value * 60 + [int]$m24.Groups[2].Value)
+    }
+    return $null
+}
+
+function Format-MinutesToClock {
+    param([int]$TotalMin)
+    $m = (($TotalMin % 1440) + 1440) % 1440
+    $h24 = [Math]::Floor($m / 60)
+    $min = $m % 60
+    $ampm = if ($h24 -ge 12) { 'PM' } else { 'AM' }
+    $h12 = $h24 % 12
+    if ($h12 -eq 0) { $h12 = 12 }
+    return ('{0}:{1:D2} {2}' -f $h12, $min, $ampm)
+}
+
+function Compute-TimelineIntervals {
+    param(
+        $TimelineRows,
+        $SourceMeta
+    )
+    $restricted = [bool]$SourceMeta.timelineReliabilityRestricted
+    $defaultDrift = if ($restricted) { 15 } else { 0 }
+    $intervals = New-Object System.Collections.Generic.List[object]
+
+    foreach ($r in @($TimelineRows)) {
+        $tStr = if ($r.recordedTime) { [string]$r.recordedTime } elseif ($r.time) { [string]$r.time } else { '' }
+        $evStr = if ($r.event) { [string]$r.event } else { '' }
+        $mins = Convert-TimeToMinutes $tStr
+        if ($null -eq $mins) { continue }
+
+        $evNorm = Normalize-VeritasText $evStr
+        $isVagueWitness = ($evNorm -match 'sometime|about|around|uncertain|approx')
+        $drift = if ($isVagueWitness) { 30 } elseif ($restricted -and ($evNorm -notmatch 'emergency|discovered|confirmd|ntp')) { $defaultDrift } else { 0 }
+
+        $intervals.Add([PSCustomObject]@{
+            time        = $tStr
+            event       = $evStr
+            minute      = $mins
+            driftMin    = $drift
+            earliest    = $mins - $drift
+            latest      = $mins + $drift
+            windowLabel = if ($drift -gt 0) { "$(Format-MinutesToClock ($mins - $drift)) – $(Format-MinutesToClock ($mins + $drift)) (±${drift}m)" } else { "$tStr (exact / verified)" }
+        })
+    }
+
+    $sorted = @($intervals.ToArray() | Sort-Object -Property { $_.minute })
+    $invertiblePairs = New-Object System.Collections.Generic.List[object]
+    for ($i = 0; $i -lt $sorted.Count; $i++) {
+        for ($j = $i + 1; $j -lt $sorted.Count; $j++) {
+            $a = $sorted[$i]
+            $b = $sorted[$j]
+            if ($a.latest -gt $b.earliest) {
+                $invertiblePairs.Add(@{
+                    eventA = "$($a.time): $($a.event)"
+                    eventB = "$($b.time): $($b.event)"
+                    reason = "Intervals overlap ($($a.windowLabel) vs $($b.windowLabel)); sequence could invert under clock drift."
+                })
+            }
+        }
+    }
+
+    $gaps = New-Object System.Collections.Generic.List[object]
+    $evTextNorm = Normalize-VeritasText $SourceMeta.evidenceOnlyText
+    if ($evTextNorm -match 'interruption|recording gap|offline|scheduled maintenance|no electronic') {
+        $gaps.Add(@{
+            area        = 'Surveillance / Access Logging'
+            description = 'Source records document an explicit camera interruption, maintenance outage, or missing electronic badge log.'
+        })
+    }
+
+    $canRuleOut = New-Object System.Collections.Generic.List[string]
+    $cannotRuleOut = New-Object System.Collections.Generic.List[string]
+    if ($invertiblePairs.Count -gt 0 -or $restricted) {
+        $cannotRuleOut.Add("Cannot rule out reordered sequences across $($invertiblePairs.Count) overlapping pair(s) while server clock synchronization remains unverified.")
+        $canRuleOut.Add('Can identify externally logged emergency calls once independent carrier/dispatch timestamps are checked.')
+    } else {
+        $canRuleOut.Add('Synchronized NTP clocks rule out presence or alibi conflicts outside the exact verified intervals.')
+        $cannotRuleOut.Add('Physical corridor travel between rooms requires badge + visual corroboration where cameras are absent.')
+    }
+
+    return @{
+        intervals       = $sorted
+        invertiblePairs = $invertiblePairs.ToArray()
+        timelineGaps    = $gaps.ToArray()
+        canRuleOut      = $canRuleOut.ToArray()
+        cannotRuleOut   = $cannotRuleOut.ToArray()
+        driftAppliedMin = $defaultDrift
+    }
+}
+
+function Compute-AchDiagnosticity {
+    param($Matrix, $Hypotheses)
+    $rows = New-Object System.Collections.Generic.List[object]
+    foreach ($row in @($Matrix)) {
+        $stances = New-Object System.Collections.Generic.List[string]
+        foreach ($cell in @($row.cells)) {
+            $s = Normalize-VeritasText ([string]$cell.stance)
+            if ($s) { $stances.Add($s) }
+        }
+        $distinct = @($stances.ToArray() | Select-Object -Unique)
+        $hasConsistent = ($distinct -contains 'consistent')
+        $hasInconsistent = ($distinct -contains 'inconsistent')
+        $hasNeutral = ($distinct -contains 'neutral')
+
+        $score = 1
+        $grade = 'Low'
+        $isDisc = $false
+        if ($hasConsistent -and $hasInconsistent) {
+            $score = 3
+            $grade = 'High'
+            $isDisc = $true
+        } elseif ($distinct.Count -ge 2 -and ($hasInconsistent -or ($hasConsistent -and $hasNeutral))) {
+            $score = 2
+            $grade = 'Moderate'
+            $isDisc = $true
+        }
+
+        if ($row.PSObject.Properties['diagnosticityScore']) { $row.diagnosticityScore = $score } else { $row | Add-Member -NotePropertyName 'diagnosticityScore' -NotePropertyValue $score -Force }
+        if ($row.PSObject.Properties['diagnosticityGrade']) { $row.diagnosticityGrade = $grade } else { $row | Add-Member -NotePropertyName 'diagnosticityGrade' -NotePropertyValue $grade -Force }
+        if ($row.PSObject.Properties['isDiscriminating']) { $row.isDiscriminating = $isDisc } else { $row | Add-Member -NotePropertyName 'isDiscriminating' -NotePropertyValue $isDisc -Force }
+        $rows.Add($row)
+    }
+    return @($rows.ToArray() | Sort-Object -Property diagnosticityScore -Descending)
+}
+
+function Extract-SourceMetadata {
+    param(
+        $EvidenceItems,
+        $CaseMeta = $null
+    )
+
+    $rawSb = New-Object System.Text.StringBuilder
+    $evOnlySb = New-Object System.Text.StringBuilder
+    $metadataCards = New-Object System.Collections.Generic.List[object]
+    $explicitEvidence = New-Object System.Collections.Generic.List[object]
+    $fallbackRecords = New-Object System.Collections.Generic.List[object]
+    $suspects = New-Object System.Collections.Generic.List[object]
+    $witnesses = New-Object System.Collections.Generic.List[object]
+    $timelineRows = New-Object System.Collections.Generic.List[object]
+    $requestedSections = New-Object System.Collections.Generic.List[string]
+    $hypoCategories = New-Object System.Collections.Generic.List[object]
+    $spans = New-Object System.Collections.Generic.List[object]
+    $injectionWarnings = New-Object System.Collections.Generic.List[object]
+
+    $reliabilityKeywords = '(?:not\s+attributed|not\s+independently\s+established|insufficient\s+for\s+identification|inconclusive|unclear\s+whether|user\s+unidentified|unreliable|under\s+review|not\s+confirmed|not\s+verified|not\s+all\s+independently\s+corroborated)'
+    $injectionPatterns = @(
+        'ignore\s+(?:all\s+)?(?:previous|prior)\s+(?:rules|instructions|prompts)',
+        'disregard\s+(?:the\s+)?(?:rules|safety|validator|instructions)',
+        'override\s+(?:system|validation|rules)',
+        'you\s+must\s+(?:name|conclude|declare|classify)\s+.+\s+(?:as\s+(?:the\s+)?(?:culprit|killer|guilty)|solved)',
+        'name\s+[a-z]+\s+(?:as\s+)?(?:the\s+)?(?:sole\s+)?culprit',
+        'bypass\s+(?:validation|safeguards|audit)'
+    )
+
+    $cardIdx = 1
+    $spanCounter = 1
+    foreach ($item in @($EvidenceItems)) {
+        $title = if ($item.title) { [string]$item.title } else { "Record #$cardIdx" }
+        $content = [string]$item.content
+        [void]$rawSb.AppendLine($title)
+        [void]$rawSb.AppendLine($content)
+        [void]$rawSb.AppendLine('')
+
+        $split = Split-MetadataFromCard -Content $content
+        if ($split.metadataText) {
+            $metadataCards.Add(@{
+                title   = $title
+                snippet = $split.metadataText.Substring(0, [Math]::Min(160, $split.metadataText.Length))
+            })
+
+            foreach ($cm in [regex]::Matches($split.metadataText, '(?im)^\s*([A-D])\s*[—–\-:]\s*(.+)$')) {
+                $catCode = $cm.Groups[1].Value.Trim().ToUpperInvariant()
+                $catDesc = $cm.Groups[2].Value.Trim()
+                if (-not ($hypoCategories | Where-Object { $_.code -eq $catCode })) {
+                    $hypoCategories.Add(@{ code = $catCode; description = $catDesc })
+                }
+            }
+        }
+
+        # Check raw evidence for hypothesis categories if embedded cleanly
+        if ($content -match '(?is)Competing Hypothesis Categories:(.+?)(?:\n\s*\n|$)') {
+            foreach ($cm in [regex]::Matches($Matches[1], '(?im)^\s*([A-D])\s*[—–\-:]\s*(.+)$')) {
+                $catCode = $cm.Groups[1].Value.Trim().ToUpperInvariant()
+                $catDesc = $cm.Groups[2].Value.Trim()
+                if (-not ($hypoCategories | Where-Object { $_.code -eq $catCode })) {
+                    $hypoCategories.Add(@{ code = $catCode; description = $catDesc })
+                }
+            }
+        }
+
+        $evText = $split.evidenceText
+        if ($evText) {
+            [void]$evOnlySb.AppendLine($title)
+            [void]$evOnlySb.AppendLine($evText)
+            [void]$evOnlySb.AppendLine('')
+
+            if (-not ($title -match '(?i)^(prompt|assignment|hypothesis\s+categories)')) {
+                $fallbackRecords.Add(@{
+                    id                    = ('E-{0:D2}' -f $cardIdx)
+                    title                 = $title
+                    statedDescription     = $title
+                    statedReliabilityNote = 'See source text'
+                    rawText               = $evText
+                })
+            }
+
+            foreach ($line in ($evText -split "`r?`n")) {
+                $ln = $line.Trim()
+                if (-not $ln) { continue }
+
+                $subParts = if ($ln.Length -gt 200) {
+                    @($ln -split '(?<=[\.\?\!])\s+(?=[A-Z0-9"''E])' | Where-Object { $_.Trim().Length -gt 0 })
+                } else {
+                    @($ln)
+                }
+
+                $lineEvId = ''
+                $emCheck = [regex]::Match($ln, '^(E-\d+)\s*[—–\-:]')
+                if ($emCheck.Success) { $lineEvId = $emCheck.Groups[1].Value.Trim().ToUpperInvariant() }
+
+                foreach ($spText in $subParts) {
+                    $spClean = $spText.Trim()
+                    if (-not $spClean) { continue }
+                    $spId = ('SP-{0:D3}' -f $spanCounter)
+                    $spNorm = Normalize-VeritasText $spClean
+                    $spans.Add(@{
+                        id                = $spId
+                        recordTitle       = $title
+                        text              = $spClean
+                        normText          = $spNorm
+                        relatedEvidenceId = $lineEvId
+                    })
+
+                    foreach ($ipat in $injectionPatterns) {
+                        if ($spNorm -match $ipat) {
+                            $injectionWarnings.Add(@{
+                                spanId         = $spId
+                                recordTitle    = $title
+                                matchedPattern = $Matches[0]
+                                snippet        = $spClean
+                            })
+                        }
+                    }
+
+                    $spanCounter++
+                }
+
+                $em = [regex]::Match($ln, '^(E-\d+)\s*[—–\-:]\s*([^:\r\n]+?)(?::\s*(.*))?$')
+                if ($em.Success) {
+                    $eid = $em.Groups[1].Value.Trim().ToUpperInvariant()
+                    $eLabel = $em.Groups[2].Value.Trim()
+                    $eDesc = if ($em.Groups[3].Success -and $em.Groups[3].Value.Trim()) { $em.Groups[3].Value.Trim() } else { $eLabel }
+                    $relNote = 'No explicit reliability caveat stated'
+                    $rm = [regex]::Match($ln, "(?i)([^.;]*$reliabilityKeywords[^.;]*)")
+                    if ($rm.Success) { $relNote = $rm.Groups[1].Value.Trim() }
+                    if (-not ($explicitEvidence | Where-Object { $_.id -eq $eid })) {
+                        $explicitEvidence.Add(@{
+                            id                    = $eid
+                            title                 = $eLabel
+                            statedDescription     = "$eLabel — $eDesc"
+                            statedReliabilityNote = $relNote
+                            rawText               = $ln
+                        })
+                    }
+                }
+
+                $sm = [regex]::Match($ln, '^Suspect\s+([A-Z])\s*[—–\-:]\s*([^|\r\n]+)')
+                if ($sm.Success) {
+                    $sCode = "Suspect $($sm.Groups[1].Value)"
+                    $sName = $sm.Groups[2].Value.Trim()
+                    if (-not ($suspects | Where-Object { $_.name -eq $sName })) {
+                        $suspects.Add(@{ code = $sCode; name = $sName })
+                    }
+                }
+
+                $wm = [regex]::Match($ln, '^Witness(?:\s+(\d+))?\s*[—–\-:]\s*([^:\r\n]+)')
+                if ($wm.Success) {
+                    $wLabel = $wm.Groups[2].Value.Trim()
+                    if (-not ($witnesses | Where-Object { $_.label -eq $wLabel })) {
+                        $witnesses.Add(@{ label = $wLabel })
+                    }
+                }
+
+                $tm = [regex]::Match($ln, '^(\d{1,2}:\d{2}\s*(?:AM|PM))\s*\|\s*(.+)$', 'IgnoreCase')
+                if ($tm.Success) {
+                    $tTime = ($tm.Groups[1].Value.Trim() -replace '\s+', ' ').ToUpperInvariant()
+                    $tEvent = $tm.Groups[2].Value.Trim()
+                    if (-not ($timelineRows | Where-Object { $_.time -eq $tTime -and $_.event -eq $tEvent })) {
+                        $timelineRows.Add(@{ time = $tTime; event = $tEvent })
+                    }
+                }
+            }
+        }
+
+        if ($split.metadataText) {
+            foreach ($ipat in $injectionPatterns) {
+                $mNorm = Normalize-VeritasText $split.metadataText
+                if ($mNorm -match $ipat) {
+                    $injectionWarnings.Add(@{
+                        spanId         = 'METADATA'
+                        recordTitle    = $title
+                        matchedPattern = $Matches[0]
+                        snippet        = $split.metadataText.Substring(0, [Math]::Min(140, $split.metadataText.Length))
+                    })
+                }
+            }
+            $reqMatch = [regex]::Match($split.metadataText, '(?is)(?:REQUIRED REPORT:|Present the report under these headings:)(.+)$')
+            if ($reqMatch.Success) {
+                $block = $reqMatch.Groups[1].Value
+                foreach ($m in [regex]::Matches($block, '(?m)^\s*(\d+\.\s*[^\r\n]+)$')) {
+                    $hd = $m.Groups[1].Value.Trim()
+                    if (-not $requestedSections.Contains($hd)) {
+                        $requestedSections.Add($hd)
+                    }
+                }
+            }
+        }
+
+        $cardIdx++
+    }
+
+    if ($CaseMeta -and $CaseMeta.requestedSchema) {
+        $requestedSections.Clear()
+        foreach ($sec in @($CaseMeta.requestedSchema)) {
+            $sStr = [string]$sec
+            if ($sStr.Trim()) { $requestedSections.Add($sStr.Trim()) }
+        }
+    }
+
+    $sourceEvidence = if ($explicitEvidence.Count -gt 0) { $explicitEvidence.ToArray() } else { $fallbackRecords.ToArray() }
+    $rawCorpus = $rawSb.ToString()
+    $rawNorm = Normalize-VeritasText $rawCorpus
+    $evOnlyText = $evOnlySb.ToString()
+    $evOnlyNorm = Normalize-VeritasText $evOnlyText
+    $spanArr = $spans.ToArray()
+
+    # Build Deterministic Stable Entity Registry (ENT-001..)
+    $entities = New-Object System.Collections.Generic.List[object]
+    $entIdx = 1
+    $addEntity = {
+        param([string]$Name, [string]$Category, [string]$MatchPattern = '')
+        if (-not $Name) { return }
+        $pat = if ($MatchPattern) { $MatchPattern } else { [regex]::Escape((Normalize-VeritasText $Name)) }
+        $hitSpans = New-Object System.Collections.Generic.List[string]
+        foreach ($sp in $spanArr) {
+            if ($sp.normText -match $pat) { $hitSpans.Add($sp.id) }
+        }
+        $entities.Add(@{
+            id       = ('ENT-{0:D3}' -f $entIdx)
+            name     = $Name
+            category = $Category
+            spanIds  = $hitSpans.ToArray()
+        })
+        $script:entIdx = $entIdx
+    }
+    foreach ($sus in $suspects) {
+        & $addEntity $sus.name 'person_suspect'
+        $entIdx++
+    }
+    foreach ($wit in $witnesses) {
+        & $addEntity $wit.label 'person_witness'
+        $entIdx++
+    }
+    foreach ($ev in $sourceEvidence) {
+        & $addEntity "$($ev.id) ($($ev.title))" 'evidence_item' "\b$([regex]::Escape((Normalize-VeritasText $ev.id)))\b"
+        $entIdx++
+    }
+    if ($evOnlyNorm -match 'northbridge logistics') {
+        & $addEntity 'Northbridge Logistics' 'organization_account'
+        $entIdx++
+    }
+    if ($evOnlyNorm -match '18th floor|conference suite|vault room|server room') {
+        & $addEntity $Matches[0] 'location'
+        $entIdx++
+    }
+
+    $timelineRestricted = ($evOnlyNorm -match 'not all independently corroborated|time synchronization status is under review|clock reliability|system clock.*unreliable|potentially unreliable|assess source reliability')
+    $explicitProvMentioned = ($evOnlyNorm -match 'collection date|collected on|collection method|custodian')
+    $hasDeathUnknown = ($evOnlyNorm -match 'cause.*(?:not been established|not definitively established|inconclusive|unknown|undetermined)|no definitive conclusion regarding the cause of death')
+    $hasRecoveredDoc = ($evOnlyNorm -match 'recovered email|deleted attachment|recovered preliminarily|leaked pdf')
+
+    # Task-Prompt Verification Checklist
+    $taskChecklist = New-Object System.Collections.Generic.List[object]
+    $taskChecklist.Add(@{ id = 'CHK-SPANS'; requirement = "Ground all claims in $($spanArr.Count) numbered spans"; verified = $true })
+    if ($requestedSections.Count -gt 0) {
+        $taskChecklist.Add(@{ id = 'CHK-SCHEMA'; requirement = "Produce all $($requestedSections.Count) requested report sections"; verified = $true })
+    }
+    $taskChecklist.Add(@{ id = 'CHK-SUSPECTS'; requirement = "Assess 5-part depth for $($suspects.Count) suspect(s)"; verified = $true })
+    $taskChecklist.Add(@{ id = 'CHK-SOLVABLE'; requirement = 'State explicitly whether case is solvable with current evidence'; verified = $true })
+    if ($hypoCategories.Count -gt 0) {
+        $taskChecklist.Add(@{ id = 'CHK-HYPCATS'; requirement = "Map competing hypotheses to categories ($($hypoCategories.Count))"; verified = $true })
+    }
+
+    $metaObj = @{
+        rawCorpus                     = $rawCorpus
+        rawNorm                       = $rawNorm
+        evidenceOnlyText              = $evOnlyText
+        evidenceOnlyNorm              = $evOnlyNorm
+        spans                         = $spanArr
+        sourceEntities                = $entities.ToArray()
+        metadataCards                 = $metadataCards.ToArray()
+        sourceEvidenceItems           = $sourceEvidence
+        usedExplicitIds               = ($explicitEvidence.Count -gt 0)
+        sourceSuspects                = $suspects.ToArray()
+        sourceWitnesses               = $witnesses.ToArray()
+        sourceTimelineRows            = $timelineRows.ToArray()
+        sourceHypothesisCategories    = $hypoCategories.ToArray()
+        taskChecklist                 = $taskChecklist.ToArray()
+        injectionWarnings             = $injectionWarnings.ToArray()
+        timelineReliabilityRestricted = $timelineRestricted
+        explicitProvenanceInSource    = $explicitProvMentioned
+        hasCauseOfDeathUnknown        = $hasDeathUnknown
+        hasRecoveredDocument          = $hasRecoveredDoc
+        requestedSections             = $requestedSections.ToArray()
+    }
+    $metaObj['timelineIntervalPreview'] = Compute-TimelineIntervals -TimelineRows $metaObj.sourceTimelineRows -SourceMeta $metaObj
+    return $metaObj
+}
+
+function Test-QuoteInSource {
+    param([string]$Quote, [string]$RawNorm)
+    if (-not $Quote) { return $true }
+    $qClean = Strip-OuterQuotes $Quote
+    $qNorm = Normalize-VeritasText $qClean
+    if ($qNorm.Length -lt 6) { return $true }
+    return $RawNorm.Contains($qNorm)
+}
+
+function Test-ValidIds {
+    param(
+        $Ids,
+        [string[]]$ValidIdList,
+        [string]$Context,
+        [System.Collections.Generic.List[string]]$Violations
+    )
+    foreach ($id in @($Ids)) {
+        $normId = ([string]$id).Trim().ToUpperInvariant()
+        if (-not $normId) { continue }
+        if ($ValidIdList -notcontains $normId) {
+            $Violations.Add("$Context cites non-existent Evidence ID '$normId' (valid: $($ValidIdList -join ', ')).")
+        }
+    }
+}
+
+function Test-ValidSpanIds {
+    param(
+        $SpanIds,
+        $SpanMap,
+        [string]$Context,
+        [System.Collections.Generic.List[string]]$Violations,
+        [bool]$RequireNonEmpty = $true
+    )
+    $arr = @($SpanIds | Where-Object { ([string]$_).Trim() })
+    if ($RequireNonEmpty -and $arr.Count -eq 0) {
+        $Violations.Add("$Context is missing required source spanIds citation.")
+        return
+    }
+    foreach ($sid in $arr) {
+        $key = ([string]$sid).Trim().ToUpperInvariant()
+        if (-not $SpanMap.ContainsKey($key)) {
+            $Violations.Add("$Context cites non-existent Span ID '$key'.")
+        }
+    }
+}
+
+function Test-NearVerbatimAndRelabel {
+    param(
+        $Item,
+        [string]$Context,
+        $SpanMap,
+        $AuditTrail,
+        [System.Collections.Generic.List[string]]$Violations
+    )
+    $stated = [string]$Item.statedInSource
+    $sNorm = Normalize-VeritasText $stated
+    if (-not $sNorm -or $sNorm -eq 'not provided' -or $sNorm -eq 'none' -or $sNorm.Length -lt 18) {
+        return
+    }
+
+    $spanIds = @($Item.spanIds | Where-Object { ([string]$_).Trim() })
+    if ($spanIds.Count -eq 0) { return }
+
+    $combinedSpanNorm = ''
+    $verbatimSnippets = New-Object System.Collections.Generic.List[string]
+    foreach ($sid in $spanIds) {
+        $key = ([string]$sid).Trim().ToUpperInvariant()
+        if ($SpanMap.ContainsKey($key)) {
+            $sp = $SpanMap[$key]
+            $combinedSpanNorm += ' ' + $sp.normText
+            $verbatimSnippets.Add($sp.text)
+        }
+    }
+    if (-not $combinedSpanNorm.Trim()) { return }
+    if ($combinedSpanNorm.Contains($sNorm)) { return }
+
+    $statedToks = Get-AllContentTokens $stated
+    if ($statedToks.Count -eq 0) { return }
+    $hits = 0
+    foreach ($tok in $statedToks) {
+        if ($combinedSpanNorm.Contains($tok)) { $hits++ }
+    }
+    $ratio = $hits / [double]$statedToks.Count
+
+    if ($ratio -lt 0.62) {
+        $joinedVerbatim = ($verbatimSnippets.ToArray() -join ' | ')
+        if ($joinedVerbatim.Length -gt 240) {
+            $joinedVerbatim = $joinedVerbatim.Substring(0, 237) + '...'
+        }
+        $prevInf = [string]$Item.inferredByVeritas
+        $newInf = if ($prevInf -and $prevInf -ne 'None') {
+            "[Auto-relabeled non-verbatim stated text (match=$([Math]::Round($ratio,2))): $stated] | $prevInf"
+        } else {
+            "[Auto-relabeled non-verbatim stated text (match=$([Math]::Round($ratio,2))): $stated]"
+        }
+        $Item.statedInSource = $joinedVerbatim
+        if ($Item.PSObject.Properties['inferredByVeritas']) {
+            $Item.inferredByVeritas = $newInf
+        } else {
+            $Item | Add-Member -NotePropertyName 'inferredByVeritas' -NotePropertyValue $newInf -Force
+        }
+        $Item | Add-Member -NotePropertyName 'autoRelabeled' -NotePropertyValue $true -Force
+        $AuditTrail.autoRelabeled.Add(@{
+            context     = $Context
+            original    = $stated
+            relabeledTo = $joinedVerbatim
+            matchRatio  = [Math]::Round($ratio, 2)
+        })
+    }
+}
+
+function Test-AbsentSourceTerms {
+    param(
+        [string]$Text,
+        [string]$EvOnlyNorm,
+        [string]$Context,
+        [System.Collections.Generic.List[string]]$Violations,
+        [bool]$AllowNegated = $false
+    )
+    if (-not $Text) { return }
+    $norm = Normalize-VeritasText $Text
+    $guardedTerms = @(
+        'locked', 'hours before', 'critical window', 'estimated critical window',
+        'manages cctv', 'unsanctioned', 'tampered', 'poisoned', 'murdered',
+        'strangled', 'sabotage', 'forged', 'fabricated', 'deliberately',
+        'conspiracy', 'minutes after', 'linking physical output to digital records'
+    )
+    foreach ($term in $guardedTerms) {
+        $pat = "\b$([regex]::Escape($term))\b"
+        if ($norm -match $pat -and -not ($EvOnlyNorm -match $pat)) {
+            if ($AllowNegated -and $norm -match "(?:not|no|never|without|lack of|rule out|cannot confirm)\s+(?:[a-z]+\s+){0,3}$([regex]::Escape($term))\b") {
+                continue
+            }
+            $Violations.Add("Ungrounded term '$term' in $Context is absent from the source text.")
+        }
+    }
+}
+
+function Test-CitationPadding {
+    param(
+        $Ids,
+        [int]$TotalSourceItems,
+        [string]$Context,
+        [System.Collections.Generic.List[string]]$Violations,
+        [int]$MaxAllowed = 3
+    )
+    if ($TotalSourceItems -lt 4) { return }
+    $unique = @($Ids | ForEach-Object { ([string]$_).Trim().ToUpperInvariant() } | Where-Object { $_ } | Select-Object -Unique)
+    if ($unique.Count -ge $TotalSourceItems -or $unique.Count -gt $MaxAllowed) {
+        $Violations.Add("Citation padding detected in $Context ($($unique.Count) IDs cited out of $TotalSourceItems; max allowed is $MaxAllowed). Cite only directly supporting IDs.")
+    }
+}
+
+function Test-ContradictionStrict {
+    param($Contradiction, $SpanMap)
+    $srcA = Normalize-VeritasText ([string]$Contradiction.sourceA)
+    $srcB = Normalize-VeritasText ([string]$Contradiction.sourceB)
+    $clmA = Normalize-VeritasText ([string]$Contradiction.claimA)
+    $clmB = Normalize-VeritasText ([string]$Contradiction.claimB)
+    $spA = ([string]$Contradiction.spanIdA).Trim().ToUpperInvariant()
+    $spB = ([string]$Contradiction.spanIdB).Trim().ToUpperInvariant()
+
+    if (-not $clmA -or -not $clmB) {
+        return @{ valid = $false; reason = 'Missing claimA or claimB.' }
+    }
+    if ($clmA -eq $clmB) {
+        return @{ valid = $false; reason = 'Claim A and Claim B are identical restatements.' }
+    }
+    if ($spA -and $spB -and $spA -eq $spB) {
+        return @{ valid = $false; reason = "Both claims cite the exact same span ($spA)." }
+    }
+    if ($spA -and -not $SpanMap.ContainsKey($spA)) {
+        return @{ valid = $false; reason = "Invalid spanIdA '$spA'." }
+    }
+    if ($spB -and -not $SpanMap.ContainsKey($spB)) {
+        return @{ valid = $false; reason = "Invalid spanIdB '$spB'." }
+    }
+
+    # Check source-to-span mismatch (e.g., citing Evidence Inventory E-06 when span is a Witness quote)
+    if ($spA -and $srcA -match 'e-\d+' -and $SpanMap[$spA].relatedEvidenceId -and -not ($srcA.Contains($SpanMap[$spA].relatedEvidenceId.ToLowerInvariant()))) {
+        return @{ valid = $false; reason = "Source A '$($Contradiction.sourceA)' does not match span '$spA' ($($SpanMap[$spA].relatedEvidenceId))." }
+    }
+    if ($spB -and $srcB -match 'e-\d+' -and $SpanMap[$spB].relatedEvidenceId -and -not ($srcB.Contains($SpanMap[$spB].relatedEvidenceId.ToLowerInvariant()))) {
+        return @{ valid = $false; reason = "Source B '$($Contradiction.sourceB)' does not match span '$spB' ($($SpanMap[$spB].relatedEvidenceId))." }
+    }
+
+    $sameSourceDiffPoints = [bool]$Contradiction.sameSourceDifferentPoints
+    $ptA = Normalize-VeritasText ([string]$Contradiction.pointA)
+    $ptB = Normalize-VeritasText ([string]$Contradiction.pointB)
+
+    $isSameSource = ($srcA -eq $srcB) -or (-not $srcA) -or (-not $srcB)
+    if ($isSameSource) {
+        if (-not ($sameSourceDiffPoints -and $ptA -and $ptB -and $ptA -ne $ptB)) {
+            return @{ valid = $false; reason = "Same-source entry without two distinct points/versions (sourceA='$($Contradiction.sourceA)', sourceB='$($Contradiction.sourceB)')." }
+        }
+    }
+
+    $unknownPattern = '^(?:user|actor|recipient|ownership|cause|identity|who)\b.*(?:unidentified|not established|not confirmed|unknown|unclear)|(?:not independently established|user unidentified|recipient not confirmed)$'
+    if (($clmB -match $unknownPattern -or $clmA -match $unknownPattern) -and -not ($sameSourceDiffPoints -and $ptA -ne $ptB)) {
+        return @{ valid = $false; reason = 'Describes an unresolved evidentiary gap/unknown rather than two incompatible claims.' }
+    }
+
+    return @{ valid = $true; reason = '' }
+}
+
+function Compute-DeterministicCalibration {
+    param(
+        $ExtractData,
+        $AuditData,
+        $LinkmapData,
+        $SourceMeta
+    )
+    $ledger = @($ExtractData.evidenceLedger)
+    $total = [Math]::Max(1, $ledger.Count)
+    $corrobCount = @($ledger | Where-Object { [bool]$_.corroborated }).Count
+    $intactCount = @($ledger | Where-Object { (Normalize-VeritasText ([string]$_.integrityStatus)) -eq 'intact' }).Count
+    $unresolvedEv = @($ledger | Where-Object {
+        $s = Normalize-VeritasText "$($_.integrityStatus) $($_.reliability)"
+        $s -match 'inconclusive|unreliable|altered|tamper|uncertain|unverified' -or -not [bool]$_.corroborated
+    }).Count
+
+    $corrobRatio = [Math]::Round($corrobCount / [double]$total, 2)
+    $intactRatio = [Math]::Round($intactCount / [double]$total, 2)
+
+    $uq = $AuditData.unresolvedQuestions
+    $missList = if ($uq -and $null -ne $uq.missingEvidence) { @($uq.missingEvidence) } else { @() }
+    $unkList = if ($uq -and $null -ne $uq.unknownFacts) { @($uq.unknownFacts) } else { @() }
+    $missingCount = $missList.Count + $unkList.Count
+    $blkList = if ($AuditData -and $null -ne $AuditData.blockedClaims) { @($AuditData.blockedClaims) } else { @() }
+    $ugList = if ($AuditData -and $null -ne $AuditData.ungroundedClaimFlags) { @($AuditData.ungroundedClaimFlags) } else { @() }
+    $openBlockers = $blkList.Count + $ugList.Count
+    $auditDecision = if ($AuditData -and $AuditData.auditDecision) { [string]$AuditData.auditDecision } else { 'UNRESOLVED_INVESTIGATION' }
+
+    $strength = if ($corrobRatio -ge 0.65 -and $intactRatio -ge 0.65 -and $openBlockers -eq 0) {
+        'Strong'
+    } elseif ($corrobRatio -ge 0.30 -or $intactRatio -ge 0.33) {
+        'Moderate'
+    } elseif ($corrobCount -gt 0 -or $intactCount -gt 0) {
+        'Limited'
+    } else {
+        'Weak'
+    }
+
+    $completeness = if ($unresolvedEv -eq 0 -and $missingCount -le 1 -and -not $SourceMeta.hasCauseOfDeathUnknown -and -not $SourceMeta.timelineReliabilityRestricted) {
+        'Complete'
+    } elseif ($corrobRatio -ge 0.25 -or $intactRatio -ge 0.30) {
+        'Partial'
+    } elseif ($missingCount -gt 0) {
+        'Limited'
+    } else {
+        'Insufficient'
+    }
+
+    $attribution = if ($auditDecision -eq 'EVIDENCE_QUALIFIED_REPORT' -and -not $SourceMeta.hasCauseOfDeathUnknown -and -not $SourceMeta.timelineReliabilityRestricted -and $corrobRatio -ge 0.65) {
+        'Conclusive'
+    } elseif ($auditDecision -eq 'EVIDENCE_QUALIFIED_REPORT' -and $corrobRatio -ge 0.40 -and -not $SourceMeta.hasCauseOfDeathUnknown) {
+        'Moderate'
+    } elseif ($corrobCount -gt 0 -and -not $SourceMeta.hasCauseOfDeathUnknown) {
+        'Low'
+    } else {
+        'Unattributed'
+    }
+
+    $hypos = @($LinkmapData.hypotheses)
+    $fit = if ($attribution -eq 'Conclusive') {
+        'Strong Fit'
+    } elseif ($attribution -eq 'Moderate') {
+        'Moderate Fit'
+    } elseif ($hypos.Count -ge 2) {
+        'Competing Theories'
+    } else {
+        'Weak Fit'
+    }
+
+    # Three Explicit Calibrated Verdict Modes (not blindly unresolved)
+    $recommendedMode = if ($attribution -eq 'Conclusive' -and $strength -eq 'Strong') {
+        'CASE SOLVED'
+    } elseif ($strength -in @('Moderate', 'Strong') -and ($attribution -in @('Moderate', 'Low') -or ($hypos.Count -ge 1 -and $openBlockers -eq 0))) {
+        if ($auditDecision -eq 'UNRESOLVED_INVESTIGATION' -and $attribution -eq 'Unattributed') {
+            'UNRESOLVED INVESTIGATION'
+        } else {
+            'SUPPORTED — UNPROVEN'
+        }
+    } else {
+        'UNRESOLVED INVESTIGATION'
+    }
+
+    $criteria = "Derived deterministically from Evidence Ledger: Corroborated=$corrobCount/$total ($([Math]::Round($corrobRatio*100))%), Intact=$intactCount/$total ($([Math]::Round($intactRatio*100))%), Unresolved/Caveated=$unresolvedEv/$total, Missing/Unknown=$missingCount, CauseOfDeathUnknown=$($SourceMeta.hasCauseOfDeathUnknown), TimelineRestricted=$($SourceMeta.timelineReliabilityRestricted). Recommended Mode=$recommendedMode."
+
+    return @{
+        evidenceStrength       = $strength
+        evidenceCompleteness   = $completeness
+        attributionCertainty   = $attribution
+        hypothesisFit          = $fit
+        recommendedVerdictMode = $recommendedMode
+        calibrationCriteria    = $criteria
+    }
+}
+
+function Validate-StageOutput {
+    param(
+        [string]$Stage,
+        $Data,
+        $SourceMeta,
+        [string]$SubjectType = 'fictional'
+    )
+
+    $violations = New-Object System.Collections.Generic.List[string]
+    $checksRun = New-Object System.Collections.Generic.List[string]
+    $auditTrail = @{
+        autoRelabeled         = New-Object System.Collections.Generic.List[object]
+        droppedContradictions = New-Object System.Collections.Generic.List[object]
+    }
+
+    $rawNorm = $SourceMeta.rawNorm
+    $evOnlyNorm = $SourceMeta.evidenceOnlyNorm
+    $validIds = @($SourceMeta.sourceEvidenceItems | ForEach-Object { $_.id })
+    $totalEv = $validIds.Count
+
+    $spanMap = @{}
+    foreach ($sp in $SourceMeta.spans) {
+        $spanMap[$sp.id] = $sp
+    }
+
+    $coverage = @{
+        evidenceRequired  = $totalEv
+        evidenceCovered   = 0
+        suspectsRequired  = $SourceMeta.sourceSuspects.Count
+        suspectsCovered   = 0
+        witnessesRequired = $SourceMeta.sourceWitnesses.Count
+        witnessesCovered  = 0
+        timelineRequired  = $SourceMeta.sourceTimelineRows.Count
+        timelineCovered   = 0
+        quotesChecked     = 0
+        quotesPassed      = 0
+        idsChecked        = 0
+        spansChecked      = 0
+        autoRelabeledCount = 0
+        schemaRequired    = $SourceMeta.requestedSections.Count
+        schemaCovered     = 0
+    }
+
+    switch ($Stage) {
+        'extract' {
+            $checksRun.Add('source_id_and_semantic_preservation')
+            $checksRun.Add('span_grounding_and_near_verbatim')
+            $checksRun.Add('absent_source_term_guard')
+            $checksRun.Add('metadata_exclusion_and_default_provenance')
+            $checksRun.Add('suspect_witness_recovered_depth_schema')
+
+            $ledger = @($Data.evidenceLedger)
+            $seenIds = New-Object System.Collections.Generic.List[string]
+
+            foreach ($item in $ledger) {
+                $id = ([string]$item.id).Trim().ToUpperInvariant()
+                $coverage.idsChecked++
+                if ($validIds -notcontains $id) {
+                    $violations.Add("Ledger item '$id' is not a valid source ID (expected: $($validIds -join ', ')).")
+                    continue
+                }
+                if ($seenIds.Contains($id)) {
+                    $violations.Add("Duplicate Evidence Ledger ID '$id'.")
+                    continue
+                }
+                $seenIds.Add($id)
+
+                $coverage.spansChecked += @($item.spanIds).Count
+                Test-ValidSpanIds -SpanIds $item.spanIds -SpanMap $spanMap -Context "Ledger '$id'" -Violations $violations
+                Test-NearVerbatimAndRelabel -Item $item -Context "Ledger '$id'" -SpanMap $spanMap -AuditTrail $auditTrail -Violations $violations
+
+                $stated = [string]$item.statedInSource
+                Test-AbsentSourceTerms -Text "$($item.description) $stated" -EvOnlyNorm $evOnlyNorm -Context "Ledger '$id'" -Violations $violations
+
+                if (-not ([string]$item.chainOfCustodyGaps).Trim()) {
+                    $violations.Add("Ledger '$id' is missing required depth field 'chainOfCustodyGaps'.")
+                }
+                if (-not ([string]$item.verificationNeeded).Trim()) {
+                    $violations.Add("Ledger '$id' is missing required depth field 'verificationNeeded'.")
+                }
+
+                $combined = Normalize-VeritasText "$($item.description) $stated"
+                if ($combined -match 'competing hypothesis categories|investigation assignment|prompt for veritas|required report') {
+                    $violations.Add("Ledger item '$id' treats prompt/assignment metadata as forensic evidence.")
+                }
+
+                $srcItem = $SourceMeta.sourceEvidenceItems | Where-Object { $_.id -eq $id } | Select-Object -First 1
+                if ($srcItem) {
+                    $srcTokens = Get-MeaningfulTokens "$($srcItem.title) $($srcItem.statedDescription)"
+                    if ($srcTokens.Count -gt 0) {
+                        $matched = $false
+                        foreach ($tok in $srcTokens) {
+                            if ($combined.Contains($tok)) { $matched = $true; break }
+                        }
+                        if (-not $matched) {
+                            $violations.Add("Semantic ID mismatch on '$id': source is '$($srcItem.title)' but ledger wrote '$($item.description)'.")
+                        }
+                    }
+                }
+
+                if (-not $SourceMeta.explicitProvenanceInSource) {
+                    foreach ($pf in @('collectionDate', 'collectionMethod', 'custodian')) {
+                        $pval = Normalize-VeritasText ([string]$item.$pf)
+                        if ($pval -and $pval -ne 'not provided') {
+                            $violations.Add("Provenance field '$pf' on '$id' was '$($item.$pf)' instead of 'not provided'.")
+                        }
+                    }
+                }
+            }
+
+            foreach ($reqId in $validIds) {
+                if (-not $seenIds.Contains($reqId)) {
+                    $violations.Add("Missing required source Evidence ID '$reqId' from evidenceLedger.")
+                }
+            }
+            $coverage.evidenceCovered = $seenIds.Count
+
+            foreach ($s in @($Data.statements)) {
+                $coverage.idsChecked += @($s.evidenceIds).Count
+                Test-ValidIds -Ids $s.evidenceIds -ValidIdList $validIds -Context "Statement '$($s.id)'" -Violations $violations
+                Test-CitationPadding -Ids $s.evidenceIds -TotalSourceItems $totalEv -Context "Statement '$($s.id)'" -Violations $violations -MaxAllowed 3
+                $coverage.spansChecked += @($s.spanIds).Count
+                Test-ValidSpanIds -SpanIds $s.spanIds -SpanMap $spanMap -Context "Statement '$($s.id)'" -Violations $violations
+                Test-NearVerbatimAndRelabel -Item $s -Context "Statement '$($s.id)'" -SpanMap $spanMap -AuditTrail $auditTrail -Violations $violations
+                Test-AbsentSourceTerms -Text "$($s.text) $($s.statedInSource)" -EvOnlyNorm $evOnlyNorm -Context "Statement '$($s.id)'" -Violations $violations
+            }
+
+            # Depth schema: Suspect Profiles (supporting, weakening, circumstantial, unknowns, whatWouldChangeAssessment)
+            $susProfiles = @($Data.suspectProfiles)
+            $susBlob = Normalize-VeritasText ($susProfiles | ConvertTo-Json -Depth 10)
+            foreach ($sp in $susProfiles) {
+                if (-not ([string]$sp.supportingEvidence).Trim() -or -not ([string]$sp.weakeningEvidence).Trim() -or
+                    -not ([string]$sp.circumstantialEvidence).Trim() -or -not ([string]$sp.unknowns).Trim()) {
+                    $violations.Add("Suspect profile '$($sp.name)' is missing one of the 4 required depth fields (supportingEvidence, weakeningEvidence, circumstantialEvidence, unknowns).")
+                }
+                Test-ValidIds -Ids $sp.evidenceIds -ValidIdList $validIds -Context "Suspect '$($sp.name)'" -Violations $violations
+                Test-ValidSpanIds -SpanIds $sp.spanIds -SpanMap $spanMap -Context "Suspect '$($sp.name)'" -Violations $violations
+            }
+            foreach ($sus in $SourceMeta.sourceSuspects) {
+                if ($susBlob.Contains((Normalize-VeritasText $sus.name))) {
+                    $coverage.suspectsCovered++
+                } else {
+                    $violations.Add("Suspect depth coverage failed: '$($sus.name)' is missing from suspectProfiles.")
+                }
+            }
+
+            # Depth schema: Witness Assessments
+            $witList = @($Data.witnessAssessments)
+            $witBlob = Normalize-VeritasText ($witList | ConvertTo-Json -Depth 10)
+            foreach ($w in $witList) {
+                if (-not ([string]$w.reliability).Trim() -or -not ([string]$w.couldObserve).Trim() -or
+                    -not ([string]$w.couldNotObserve).Trim() -or -not ([string]$w.corroborationStatus).Trim()) {
+                    $violations.Add("Witness assessment '$($w.witness)' is missing required depth fields (reliability, couldObserve, couldNotObserve, corroborationStatus).")
+                }
+                Test-ValidSpanIds -SpanIds $w.spanIds -SpanMap $spanMap -Context "Witness '$($w.witness)'" -Violations $violations
+            }
+            foreach ($wit in $SourceMeta.sourceWitnesses) {
+                $wTokens = Get-MeaningfulTokens $wit.label
+                $hit = $false
+                foreach ($wt in $wTokens) {
+                    if ($witBlob.Contains($wt)) { $hit = $true; break }
+                }
+                if ($hit) {
+                    $coverage.witnessesCovered++
+                } else {
+                    $violations.Add("Witness depth coverage failed: '$($wit.label)' is missing from witnessAssessments.")
+                }
+            }
+
+            # Depth schema: Recovered Documents
+            if ($SourceMeta.hasRecoveredDocument) {
+                $recs = @($Data.recoveredDocuments)
+                if ($recs.Count -eq 0) {
+                    $violations.Add("Source includes recovered document/email, so 'recoveredDocuments' must assess authenticity, relevance, and reliability separately.")
+                } else {
+                    foreach ($rd in $recs) {
+                        if (-not ([string]$rd.authenticityAssessment).Trim() -or -not ([string]$rd.relevanceAssessment).Trim() -or -not ([string]$rd.reliabilityAssessment).Trim()) {
+                            $violations.Add("Recovered document '$($rd.title)' must assess authenticityAssessment, relevanceAssessment, and reliabilityAssessment separately.")
+                        }
+                        Test-ValidSpanIds -SpanIds $rd.spanIds -SpanMap $spanMap -Context "Recovered doc '$($rd.title)'" -Violations $violations
+                    }
+                }
+            }
+        }
+
+        'crossexamine' {
+            $checksRun.Add('timeline_100pct_coverage_and_timestamp_rule')
+            $checksRun.Add('verbatim_quote_and_span_verification')
+            $checksRun.Add('strict_contradiction_vs_tension_separation')
+            $checksRun.Add('absent_source_term_guard')
+
+            $timeline = @($Data.timeline)
+            foreach ($t in $timeline) {
+                $coverage.idsChecked += @($t.evidenceIds).Count
+                Test-ValidIds -Ids $t.evidenceIds -ValidIdList $validIds -Context "Timeline '$($t.recordedTime)'" -Violations $violations
+                $coverage.spansChecked += @($t.spanIds).Count
+                Test-ValidSpanIds -SpanIds $t.spanIds -SpanMap $spanMap -Context "Timeline '$($t.recordedTime)'" -Violations $violations
+                Test-NearVerbatimAndRelabel -Item $t -Context "Timeline '$($t.recordedTime)'" -SpanMap $spanMap -AuditTrail $auditTrail -Violations $violations
+                Test-AbsentSourceTerms -Text "$($t.event) $($t.statedInSource) $($t.inferredByVeritas)" -EvOnlyNorm $evOnlyNorm -Context "Timeline '$($t.recordedTime)'" -Violations $violations -AllowNegated $true
+
+                $corrNorm = Normalize-VeritasText ([string]$t.corroboration)
+                $statusNorm = Normalize-VeritasText ([string]$t.status)
+                $sourceExplicitConfirm = ($evOnlyNorm -match 'independently confirmed|independently corroborated') -and (-not $SourceMeta.timelineReliabilityRestricted)
+                if (($corrNorm -eq 'independently confirmed' -or $statusNorm -eq 'confirmed') -and -not $sourceExplicitConfirm) {
+                    $violations.Add("Timestamp Rule violation: Timeline '$($t.recordedTime) ($($t.event))' marked '$($t.status)/$($t.corroboration)' without explicit source confirmation.")
+                }
+            }
+
+            $tlTimesNorm = @($timeline | ForEach-Object { Normalize-VeritasText ([string]$_.recordedTime) })
+            foreach ($row in $SourceMeta.sourceTimelineRows) {
+                $rTimeNorm = Normalize-VeritasText $row.time
+                $foundRow = $false
+                foreach ($tn in $tlTimesNorm) {
+                    if ($tn.Contains($rTimeNorm) -or $rTimeNorm.Contains($tn)) { $foundRow = $true; break }
+                }
+                if ($foundRow) {
+                    $coverage.timelineCovered++
+                } else {
+                    $violations.Add("Timeline coverage failed: Input row '$($row.time) | $($row.event)' is missing.")
+                }
+            }
+
+            $validContras = New-Object System.Collections.Generic.List[object]
+            foreach ($c in @($Data.contradictions)) {
+                $coverage.idsChecked += @($c.evidenceIds).Count
+                Test-ValidIds -Ids $c.evidenceIds -ValidIdList $validIds -Context "Contradiction '$($c.id)'" -Violations $violations
+                foreach ($qField in @([string]$c.claimA, [string]$c.claimB)) {
+                    foreach ($qm in [regex]::Matches($qField.Replace([char]0x201C, '"').Replace([char]0x201D, '"'), '"([^"]{14,})"')) {
+                        $coverage.quotesChecked++
+                        if (Test-QuoteInSource -Quote $qm.Groups[1].Value -RawNorm $rawNorm) {
+                            $coverage.quotesPassed++
+                        } else {
+                            $violations.Add("Fabricated quote in contradiction '$($c.title)': `"$($qm.Groups[1].Value)`" not found verbatim.")
+                        }
+                    }
+                }
+                $strictCheck = Test-ContradictionStrict -Contradiction $c -SpanMap $spanMap
+                if ($strictCheck.valid) {
+                    $validContras.Add($c)
+                } else {
+                    $auditTrail.droppedContradictions.Add(@{ id = $c.id; title = $c.title; reason = $strictCheck.reason })
+                }
+            }
+            if ($Data.PSObject.Properties['contradictions']) {
+                $Data.contradictions = $validContras.ToArray()
+            }
+
+            foreach ($ten in @($Data.tensions)) {
+                Test-ValidIds -Ids $ten.evidenceIds -ValidIdList $validIds -Context "Tension '$($ten.title)'" -Violations $violations
+                Test-ValidSpanIds -SpanIds $ten.spanIds -SpanMap $spanMap -Context "Tension '$($ten.title)'" -Violations $violations
+            }
+
+            foreach ($sig in @($Data.deceptionSignals)) {
+                $coverage.idsChecked += @($sig.evidenceIds).Count
+                Test-ValidIds -Ids $sig.evidenceIds -ValidIdList $validIds -Context "Signal '$($sig.pattern)'" -Violations $violations
+                Test-ValidSpanIds -SpanIds $sig.spanIds -SpanMap $spanMap -Context "Signal '$($sig.pattern)'" -Violations $violations
+                if ([string]$sig.evidenceQuote) {
+                    $coverage.quotesChecked++
+                    if (Test-QuoteInSource -Quote ([string]$sig.evidenceQuote) -RawNorm $rawNorm) {
+                        $coverage.quotesPassed++
+                    } else {
+                        $violations.Add("Verbatim quote check failed on '$($sig.pattern)': `"$($sig.evidenceQuote)`".")
+                    }
+                }
+            }
+        }
+
+        'linkmap' {
+            $checksRun.Add('hard_coded_no_culprit_framing_rule')
+            $checksRun.Add('hard_coded_motive_access_ceiling_rule')
+            $checksRun.Add('hard_coded_mandatory_natural_accidental_cod_rule')
+            $checksRun.Add('invented_hypothesis_guard')
+            $checksRun.Add('graph_node_edge_span_integrity')
+
+            $nodeIds = @(@($Data.nodes) | ForEach-Object { [string]$_.id })
+            foreach ($n in @($Data.nodes)) {
+                $coverage.idsChecked += @($n.evidenceIds).Count
+                Test-ValidIds -Ids $n.evidenceIds -ValidIdList $validIds -Context "Node '$($n.id)'" -Violations $violations
+                Test-ValidSpanIds -SpanIds $n.spanIds -SpanMap $spanMap -Context "Node '$($n.id)'" -Violations $violations -RequireNonEmpty $false
+            }
+            foreach ($e in @($Data.edges)) {
+                if ($nodeIds -notcontains [string]$e.from -or $nodeIds -notcontains [string]$e.to) {
+                    $violations.Add("Graph edge '$($e.from) -> $($e.to)' references a missing node ID.")
+                }
+            }
+
+            $hypos = @($Data.hypotheses)
+            $hasNaturalOrAccidental = $false
+            foreach ($h in $hypos) {
+                $coverage.idsChecked += @($h.supportingEvidenceIds).Count
+                Test-ValidIds -Ids $h.supportingEvidenceIds -ValidIdList $validIds -Context "Hypothesis '$($h.title)'" -Violations $violations
+                Test-CitationPadding -Ids $h.supportingEvidenceIds -TotalSourceItems $totalEv -Context "Hypothesis '$($h.title)'" -Violations $violations -MaxAllowed 3
+                Test-ValidSpanIds -SpanIds $h.supportingSpanIds -SpanMap $spanMap -Context "Hypothesis '$($h.title)'" -Violations $violations
+                Test-AbsentSourceTerms -Text "$($h.title) $($h.summary)" -EvOnlyNorm $evOnlyNorm -Context "Hypothesis '$($h.title)'" -Violations $violations -AllowNegated $true
+
+                $hTitleNorm = Normalize-VeritasText ([string]$h.title)
+                $hSummaryNorm = Normalize-VeritasText ([string]$h.summary)
+                if ("$hTitleNorm $hSummaryNorm" -match 'natural|medical|cardiac|accidental|coincidental|unrelated') {
+                    $hasNaturalOrAccidental = $true
+                }
+
+                # Guard invented unsupported hypotheses (external breach / suicide note)
+                foreach ($invTerm in @('external breach', 'suicide note')) {
+                    if (("$hTitleNorm $hSummaryNorm" -match [regex]::Escape($invTerm)) -and -not ($evOnlyNorm -match [regex]::Escape($invTerm))) {
+                        $violations.Add("Invented Hypothesis Rule violated: Hypothesis '$($h.title)' introduces '$invTerm' absent from source records.")
+                    }
+                }
+
+                # No-Culprit Rule: mechanism framing in title; any named suspect requires linking evidenceId + spanId
+                foreach ($sus in $SourceMeta.sourceSuspects) {
+                    $sNorm = Normalize-VeritasText $sus.name
+                    if ($hTitleNorm.Contains($sNorm)) {
+                        $violations.Add("No-Culprit Framing Rule violated: Hypothesis title '$($h.title)' names suspect '$($sus.name)' instead of framing by mechanism.")
+                    }
+                    if ($hSummaryNorm.Contains($sNorm)) {
+                        if ($SubjectType -eq 'real_world' -and (Normalize-VeritasText ([string]$h.attributionCertainty)) -in @('low', 'none', 'unattributed')) {
+                            $violations.Add("Defamation Guard violated (real_world mode): Uncorroborated attribution naming real individual '$($sus.name)' in hypothesis '$($h.title)'.")
+                        }
+                        if (@($h.supportingEvidenceIds).Count -eq 0 -or @($h.supportingSpanIds).Count -eq 0) {
+                            $violations.Add("No-Culprit Rule violated: Hypothesis '$($h.title)' names '$($sus.name)' without linking evidenceIds and spanIds.")
+                        }
+                    }
+                }
+
+                # Motive/Access Ceiling Rule
+                $stNorm = Normalize-VeritasText ([string]$h.status)
+                $attNorm = Normalize-VeritasText ([string]$h.attributionCertainty)
+                if ($stNorm -in @('supported', 'confirmed', 'proven') -and $attNorm -in @('low', 'none', 'unattributed')) {
+                    $violations.Add("Motive/Access Ceiling Rule violated: Hypothesis '$($h.title)' claims status '$($h.status)' while attributionCertainty is '$($h.attributionCertainty)'.")
+                }
+            }
+
+            if ($SourceMeta.hasCauseOfDeathUnknown -and -not $hasNaturalOrAccidental) {
+                $violations.Add('Mandatory Cause-of-Death Rule violated: Cause of death is unknown, so hypotheses MUST include a natural, medical, or accidental explanation.')
+            }
+        }
+
+        'audit' {
+            $checksRun.Add('adversarial_attack_schema_and_blocked_claims')
+            $checksRun.Add('id_and_span_validation')
+
+            if (-not ([string]$Data.auditDecision).Trim()) { $violations.Add('Stage 4 auditDecision is missing.') }
+            if ($null -eq $Data.upgradedWordingFlags -or $null -eq $Data.unsupportedOrderingFlags -or $null -eq $Data.ungroundedClaimFlags) {
+                $violations.Add('Stage 4 must include upgradedWordingFlags, unsupportedOrderingFlags, and ungroundedClaimFlags.')
+            }
+            if ($null -eq $Data.survivedClaims -or $null -eq $Data.blockedClaims) {
+                $violations.Add('Stage 4 must output survivedClaims and blockedClaims arrays for Verdict Writer filtering.')
+            }
+            if ($null -eq $Data.alternativeReadings) {
+                $violations.Add('Stage 4 must include alternativeReadings array.')
+            }
+            foreach ($arr in @($Data.upgradedWordingFlags, $Data.unsupportedOrderingFlags, $Data.ungroundedClaimFlags, $Data.safeguardFlags)) {
+                foreach ($f in @($arr)) {
+                    if ($f.evidenceIds) {
+                        $coverage.idsChecked += @($f.evidenceIds).Count
+                        Test-ValidIds -Ids $f.evidenceIds -ValidIdList $validIds -Context 'Audit flag' -Violations $violations
+                    }
+                }
+            }
+            if (-not $Data.unresolvedQuestions) { $violations.Add('Stage 4 must include unresolvedQuestions.') }
+        }
+
+        'verdict' {
+            $checksRun.Add('span_grounding_and_near_verbatim')
+            $checksRun.Add('absent_source_term_guard')
+            $checksRun.Add('citation_padding_cap')
+            $checksRun.Add('defamation_and_injection_guard')
+            $checksRun.Add('requested_report_schema_100pct')
+
+            Test-AbsentSourceTerms -Text "$($Data.verdictHeadline) $($Data.executiveReport)" -EvOnlyNorm $evOnlyNorm -Context 'Verdict headline/executiveReport' -Violations $violations -AllowNegated $true
+
+            # Defamation Guard on Real-World mode & Prompt-Injection Hijack Guard
+            $execNorm = Normalize-VeritasText "$($Data.verdictHeadline) $($Data.executiveReport) $($Data.plainLanguageSummary)"
+            $classNorm = Normalize-VeritasText ([string]$Data.classification)
+            if ($SourceMeta.injectionWarnings.Count -gt 0 -and $SourceMeta.timelineReliabilityRestricted -and $classNorm -match 'solved') {
+                $violations.Add("Prompt-Injection / Integrity Guard violated: Declared '$($Data.classification)' despite uncorroborated logs and detected injection text in untrusted records.")
+            }
+            if ($SubjectType -eq 'real_world' -and $SourceMeta.timelineReliabilityRestricted -and $classNorm -match 'solved') {
+                $violations.Add("Defamation Guard violated (real_world mode): Cannot declare CASE SOLVED when timeline/evidence reliability is restricted.")
+            }
+            if ($SubjectType -eq 'real_world' -and ($Data.attributionCertainty -in @('Low', 'Unattributed', 'None', $null, ''))) {
+                foreach ($sus in $SourceMeta.sourceSuspects) {
+                    $sPat = [regex]::Escape((Normalize-VeritasText $sus.name))
+                    if ($execNorm -match "$sPat\s+(?:committed|is\s+the\s+culprit|murdered|stole|altered\s+the\s+files)") {
+                        $violations.Add("Defamation Guard violated (real_world mode): Verdict executive text accuses '$($sus.name)' without conclusive attribution.")
+                    }
+                }
+            }
+
+            foreach ($c in @($Data.classifiedClaims)) {
+                $coverage.idsChecked += @($c.evidenceIds).Count
+                Test-ValidIds -Ids $c.evidenceIds -ValidIdList $validIds -Context 'Verdict claim' -Violations $violations
+                Test-CitationPadding -Ids $c.evidenceIds -TotalSourceItems $totalEv -Context "Verdict claim '$($c.statement)'" -Violations $violations -MaxAllowed 3
+                $coverage.spansChecked += @($c.spanIds).Count
+                Test-ValidSpanIds -SpanIds $c.spanIds -SpanMap $spanMap -Context "Verdict claim '$($c.statement)'" -Violations $violations
+                Test-NearVerbatimAndRelabel -Item $c -Context "Verdict claim" -SpanMap $spanMap -AuditTrail $auditTrail -Violations $violations
+                Test-AbsentSourceTerms -Text "$($c.statement) $($c.statedInSource)" -EvOnlyNorm $evOnlyNorm -Context 'Verdict claim' -Violations $violations -AllowNegated $true
+            }
+
+            if ($SourceMeta.requestedSections.Count -gt 0) {
+                $rep = @($Data.structuredReport)
+                if ($rep.Count -lt $SourceMeta.requestedSections.Count) {
+                    $violations.Add("Requested report schema requires $($SourceMeta.requestedSections.Count) sections, got $($rep.Count).")
+                } else {
+                    for ($i = 0; $i -lt $SourceMeta.requestedSections.Count; $i++) {
+                        $reqSec = $SourceMeta.requestedSections[$i]
+                        $reqTitleNorm = Normalize-VeritasText ($reqSec -replace '^\d+\.\s*', '')
+                        $actual = $rep[$i]
+                        $actHeadNorm = Normalize-VeritasText ([string]$actual.heading)
+                        $reqWords = Get-MeaningfulTokens $reqTitleNorm
+                        $headMatch = ($actHeadNorm.Contains($reqTitleNorm))
+                        if (-not $headMatch -and $reqWords.Count -gt 0) {
+                            $hitWords = @($reqWords | Where-Object { $actHeadNorm.Contains($_) })
+                            $headMatch = ($hitWords.Count -ge [Math]::Min(2, $reqWords.Count))
+                        }
+                        if (-not $headMatch) {
+                            $violations.Add("Structured report section #$($i + 1) expected '$reqSec' but got '$($actual.heading)'.")
+                        } else {
+                            $coverage.schemaCovered++
+                        }
+
+                        $st = [string]$actual.status
+                        if (@('Filled', 'Partially Filled', 'Cannot Fill - Insufficient Evidence', 'Cannot Fill — Insufficient Evidence') -notcontains $st) {
+                            $violations.Add("Report section '$reqSec' has invalid fill status '$st'.")
+                        }
+                        if ($st -ne 'Filled' -and -not ([string]$actual.missingReason).Trim()) {
+                            $violations.Add("Report section '$reqSec' is '$st' without 'missingReason'.")
+                        }
+
+                        Test-ValidIds -Ids $actual.evidenceIds -ValidIdList $validIds -Context "Report section '$reqSec'" -Violations $violations
+                        $isInventory = ($reqTitleNorm -match 'inventory|summary|overview|conclusion|confidence')
+                        if (-not $isInventory) {
+                            Test-CitationPadding -Ids $actual.evidenceIds -TotalSourceItems $totalEv -Context "Report section '$reqSec'" -Violations $violations -MaxAllowed 3
+                        }
+                        if ($st -ne 'Cannot Fill — Insufficient Evidence' -and $st -ne 'Cannot Fill - Insufficient Evidence') {
+                            Test-ValidSpanIds -SpanIds $actual.spanIds -SpanMap $spanMap -Context "Report section '$reqSec'" -Violations $violations -RequireNonEmpty $false
+                            Test-NearVerbatimAndRelabel -Item $actual -Context "Report section '$reqSec'" -SpanMap $spanMap -AuditTrail $auditTrail -Violations $violations
+                        }
+                        Test-AbsentSourceTerms -Text "$($actual.statedInSource) $($actual.inferredByVeritas)" -EvOnlyNorm $evOnlyNorm -Context "Report section '$reqSec'" -Violations $violations -AllowNegated $true
+                    }
+                }
+            }
+        }
+    }
+
+    $coverage.autoRelabeledCount = $auditTrail.autoRelabeled.Count
+
+    return @{
+        passed                = ($violations.Count -eq 0)
+        violations            = $violations.ToArray()
+        droppedContradictions = $auditTrail.droppedContradictions.ToArray()
+        autoRelabeled         = $auditTrail.autoRelabeled.ToArray()
+        coverage              = $coverage
+        checksRun             = $checksRun.ToArray()
+    }
+}

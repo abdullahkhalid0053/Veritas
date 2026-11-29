@@ -1,0 +1,617 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Veritas — Forensic Telemetry &amp; Investigation Cockpit</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="bmw-backdrop" aria-hidden="true"></div>
+  <div class="m-stripe" aria-hidden="true"><span></span><span></span><span></span></div>
+  <div class="paper-grain" aria-hidden="true"></div>
+  <a class="skip-link" href="#mainSheet">Skip to case folder</a>
+
+  <!-- Classic Double-Rule Editorial Masthead -->
+  <header class="masthead" role="banner">
+    <div class="masthead-top">
+      <div class="masthead-id-group">
+        <div class="case-stamp" id="caseStamp">CASE-082</div>
+        <div class="masthead-titles">
+          <div class="masthead-brand">
+            <span class="brand-wordmark">VERITAS</span>
+            <span class="masthead-rule-dot" aria-hidden="true">/</span>
+            <span class="masthead-sub">Investigative Desk &amp; Forensic Evidence Ledger · Pipeline <span id="pipelineVer">v5.0</span></span>
+          </div>
+          <div class="masthead-meta">
+            <span>Source SHA-256: <code id="sourceHashVal">unparsed</code></span>
+            <span>Artifact SHA-256: <code id="artifactHashVal">unrun</code></span>
+            <span>Engine: <code id="engineHealthVal">Checking</code></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="masthead-actions">
+        <span class="validation-seal status-unrun" id="validationStatusBadge" title="Derived strictly from deterministic validators and hash-locked post-draft re-audit">○ Unrun</span>
+        <button type="button" class="btn btn-quiet" id="themeToggle" aria-pressed="true">Daylight cluster</button>
+        <button type="button" class="btn btn-quiet" id="sourcePanelToggle" aria-expanded="true" title="Toggle Source Panel (s)">Source panel</button>
+        <div class="export-group">
+          <button type="button" class="btn btn-quiet" id="printBtn" disabled>Print / PDF</button>
+          <button type="button" class="btn btn-quiet" id="exportMdBtn" disabled>Export MD</button>
+          <button type="button" class="btn btn-quiet" id="exportJsonBtn" disabled>Export JSON</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Search, Epistemic Filter & Open-Flag Stepper -->
+    <div class="filter-toolbar" role="search">
+      <label class="field-inline" for="globalSearch">
+        <span class="field-lbl">Search</span>
+        <input id="globalSearch" type="search" class="input-mono" placeholder="Filter claims, evidence IDs, spans (/)..." />
+      </label>
+
+      <label class="field-inline" for="epistemicFilter">
+        <span class="field-lbl">Epistemic</span>
+        <select id="epistemicFilter" class="select-plain">
+          <option value="all">All classifications</option>
+          <option value="verified fact">■ Verified fact</option>
+          <option value="reported claim">□ Reported claim</option>
+          <option value="inference">◆ Inference</option>
+          <option value="assumption">▲ Assumption / Unverified</option>
+          <option value="unknown">○ Unknown</option>
+        </select>
+      </label>
+
+      <label class="field-inline" for="entityFilter">
+        <span class="field-lbl">Actor / ID</span>
+        <select id="entityFilter" class="select-plain">
+          <option value="all">All actors &amp; IDs</option>
+        </select>
+      </label>
+
+      <div class="flag-nav">
+        <button type="button" class="btn btn-sm" id="prevFlagBtn" title="Previous open flag ([)">[ Prev flag</button>
+        <button type="button" class="btn btn-sm" id="nextFlagBtn" title="Next open flag (])">Next flag ]</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 3-Column Archival Instrument Grid -->
+  <div class="instrument-grid" id="instrumentGrid">
+    <!-- Left Binder Index & Pipeline Execution Rail -->
+    <aside class="toc-rail" aria-label="Case folder index and pipeline">
+      <div class="rail-heading">Case Binder Index</div>
+      <nav aria-label="Folder sections">
+        <ol class="toc-list" id="tocList">
+          <li><button type="button" class="toc-link active" data-tab="tab-intake"><span>00 · Intake &amp; Parse</span><span class="toc-count" id="cnt-intake">—</span></button></li>
+          <li><button type="button" class="toc-link" data-tab="tab-dossier"><span>01 · Dossier</span><span class="toc-count" id="cnt-dossier">—</span></button></li>
+          <li><button type="button" class="toc-link" data-tab="tab-ledger"><span>02 · Ledger</span><span class="toc-count" id="cnt-ledger">—</span></button></li>
+          <li><button type="button" class="toc-link" data-tab="tab-timeline"><span>03 · Timeline</span><span class="toc-count" id="cnt-timeline">—</span></button></li>
+          <li><button type="button" class="toc-link" data-tab="tab-matrix"><span>04 · Matrix &amp; Hypos</span><span class="toc-count" id="cnt-matrix">—</span></button></li>
+          <li><button type="button" class="toc-link" data-tab="tab-contradictions"><span>05 · Conflicts</span><span class="toc-count" id="cnt-contradictions">—</span></button></li>
+          <li><button type="button" class="toc-link" data-tab="tab-suspects"><span>06 · People</span><span class="toc-count" id="cnt-suspects">—</span></button></li>
+          <li><button type="button" class="toc-link" data-tab="tab-validation"><span>07 · Audit &amp; Runs</span><span class="toc-count" id="cnt-validation">—</span></button></li>
+          <li><button type="button" class="toc-link" data-tab="tab-query"><span>08 · Record Query</span><span class="toc-count" id="cnt-query">0</span></button></li>
+        </ol>
+      </nav>
+
+      <div class="rail-section">
+        <div class="rail-heading">Five-Stage Pipeline</div>
+        <ol class="pipeline-list" id="pipelineList">
+          <li class="pipe-row" data-stage="extract">
+            <div class="pipe-top"><span class="pipe-name">1. Extractor</span><span class="pipe-state" id="pstate-extract">Idle</span></div>
+            <div class="pipe-meta" id="pmeta-extract">Verbatim spans &amp; custody</div>
+          </li>
+          <li class="pipe-row" data-stage="crossexamine">
+            <div class="pipe-top"><span class="pipe-name">2. Cross-Examiner</span><span class="pipe-state" id="pstate-crossexamine">Idle</span></div>
+            <div class="pipe-meta" id="pmeta-crossexamine">Timeline, drift &amp; conflicts</div>
+          </li>
+          <li class="pipe-row" data-stage="linkmap">
+            <div class="pipe-top"><span class="pipe-name">3. Mechanism Analyst</span><span class="pipe-state" id="pstate-linkmap">Idle</span></div>
+            <div class="pipe-meta" id="pmeta-linkmap">Hypotheses &amp; matrix</div>
+          </li>
+          <li class="pipe-row" data-stage="audit">
+            <div class="pipe-top"><span class="pipe-name">4. Adversary</span><span class="pipe-state" id="pstate-audit">Idle</span></div>
+            <div class="pipe-meta" id="pmeta-audit">Distinct strong model</div>
+          </li>
+          <li class="pipe-row" data-stage="verdict">
+            <div class="pipe-top"><span class="pipe-name">5. Validator &amp; Verdict</span><span class="pipe-state" id="pstate-verdict">Idle</span></div>
+            <div class="pipe-meta" id="pmeta-verdict">3-round hash-locked audit</div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="rail-section">
+        <div class="rail-heading">Epistemic Legend</div>
+        <ul class="legend-list">
+          <li><span class="ep-tag ep-fact">■ Verified fact</span> Direct record support</li>
+          <li><span class="ep-tag ep-claim">□ Reported claim</span> Uncorroborated account</li>
+          <li><span class="ep-tag ep-inference">◆ Inference</span> Analytical derivation</li>
+          <li><span class="ep-tag ep-assumption">▲ Assumption</span> Required premise</li>
+          <li><span class="ep-tag ep-unknown">○ Unknown</span> Insufficient evidence</li>
+          <li><span class="ep-tag ep-contradicted">× Contradicted</span> Incompatible records</li>
+        </ul>
+      </div>
+
+      <div class="rail-section shortcut-legend">
+        <div class="rail-heading">Keyboard Shortcuts</div>
+        <div class="shortcut-grid">
+          <span><code>/</code> Search</span><span><code>s</code> Source rail</span>
+          <span><code>[</code> <code>]</code> Flags</span><span><code>1–9</code> Folder tabs</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Center Case-Folder Sheet -->
+    <main class="sheet" id="mainSheet">
+      <!-- Physical Folder Tab Bar -->
+      <div class="folder-tab-bar" role="tablist" aria-label="Investigation sections">
+        <button type="button" role="tab" class="folder-tab active" aria-selected="true" data-tab="tab-intake">00 · Intake &amp; Parse</button>
+        <button type="button" role="tab" class="folder-tab" aria-selected="false" data-tab="tab-dossier">01 · Dossier</button>
+        <button type="button" role="tab" class="folder-tab" aria-selected="false" data-tab="tab-ledger">02 · Ledger</button>
+        <button type="button" role="tab" class="folder-tab" aria-selected="false" data-tab="tab-timeline">03 · Timeline</button>
+        <button type="button" role="tab" class="folder-tab" aria-selected="false" data-tab="tab-matrix">04 · Matrix &amp; Hypos</button>
+        <button type="button" role="tab" class="folder-tab" aria-selected="false" data-tab="tab-contradictions">05 · Conflicts</button>
+        <button type="button" role="tab" class="folder-tab" aria-selected="false" data-tab="tab-suspects">06 · People</button>
+        <button type="button" role="tab" class="folder-tab" aria-selected="false" data-tab="tab-validation">07 · Audit &amp; Runs</button>
+        <button type="button" role="tab" class="folder-tab" aria-selected="false" data-tab="tab-query">08 · Query</button>
+      </div>
+
+      <!-- TAB 00: CASE INTAKE & DETERMINISTIC PARSE PREVIEW -->
+      <section class="tab-panel active" id="tab-intake" role="tabpanel">
+        <div class="folio-header">
+          <div>
+            <div class="folio-kicker">Archival Intake &amp; Pre-Flight Extraction</div>
+            <h1 class="folio-title">Case File Preparation &amp; Deterministic Structure</h1>
+          </div>
+          <div class="folio-actions">
+            <button type="button" class="btn btn-quiet" id="parsePreviewBtn">Refresh parse preview</button>
+            <button type="button" class="btn btn-primary" id="runAnalysisBtn">Run validation &amp; analysis</button>
+            <button type="button" class="btn btn-danger hidden" id="stopAnalysisBtn">Halt pipeline</button>
+          </div>
+        </div>
+
+        <div class="intake-status-strip">
+          <span class="inline-status" id="pipelineStatusMsg">Ready. Records parsed deterministically without LLM calls.</span>
+        </div>
+        <div id="injectionAlertBox" class="error-box hidden" role="alert"></div>
+        <div id="errorAlert" class="error-box hidden" role="alert"></div>
+
+        <div class="intake-workspace">
+          <!-- Left: Case Controls & Collapsible Records Binder -->
+          <div class="intake-col-left">
+            <div class="intake-controls-4">
+              <div>
+                <label class="field-lbl" for="caseSelect">Case File Preset</label>
+                <select id="caseSelect" class="select-plain"></select>
+              </div>
+              <div>
+                <label class="field-lbl" for="caseTitleInput">Case Title</label>
+                <input id="caseTitleInput" type="text" class="input-plain" />
+              </div>
+              <div>
+                <label class="field-lbl" for="modeSelect">Mode</label>
+                <select id="modeSelect" class="select-plain">
+                  <option value="auto">Auto-detect</option>
+                  <option value="mystery">Forensic case</option>
+                  <option value="scam">Fraud / Scam</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-lbl" for="subjectTypeSelect">Subject Guard</label>
+                <select id="subjectTypeSelect" class="select-plain" title="Real-world mode enforces defamation guard against uncorroborated naming">
+                  <option value="fictional">Fictional / Benchmark</option>
+                  <option value="real_world">Real-World (Defamation Guard)</option>
+                </select>
+              </div>
+            </div>
+
+            <div id="dropZone" class="drop-zone" tabindex="0">
+              <span>Attach records (<code>.txt</code>, <code>.md</code>, <code>.docx</code>, <code>.pdf</code>, <code>.eml</code>, <code>.csv</code>) or</span>
+              <label class="btn btn-sm" for="fileUploadInput">Select files<input id="fileUploadInput" type="file" multiple accept=".txt,.md,.log,.json,.csv,.eml,.docx,.pdf" hidden /></label>
+              <button type="button" class="btn btn-sm" id="addRecordBtn">Add text record</button>
+              <button type="button" class="btn btn-sm" id="clearCaseBtn">Clear</button>
+            </div>
+
+            <div class="sub-heading-row">
+              <span class="sub-heading">Submitted Records Binder (<span id="recordCountLbl">0</span>)</span>
+              <span class="mono-sm">Select any record row to inspect or edit text</span>
+            </div>
+            <div id="recordsContainer" class="records-binder"></div>
+          </div>
+
+          <!-- Right: Immediately Populated Deterministic Parse Preview Sheet -->
+          <div class="intake-col-right">
+            <div class="preview-sheet">
+              <div class="preview-sheet-head">
+                <span class="sub-heading" style="margin:0;">Deterministic Parse Preview</span>
+                <span class="mono-sm">Zero LLM cost</span>
+              </div>
+
+              <div class="numeral-ledger" id="parseNumeralLedger">
+                <div class="numeral-cell">
+                  <div class="numeral-big" id="pvSpans">—</div>
+                  <div class="numeral-lbl">Numbered Spans</div>
+                </div>
+                <div class="numeral-cell">
+                  <div class="numeral-big" id="pvIds">—</div>
+                  <div class="numeral-lbl">Preserved IDs</div>
+                </div>
+                <div class="numeral-cell">
+                  <div class="numeral-big" id="pvPeople">—</div>
+                  <div class="numeral-lbl">Suspects / Witnesses</div>
+                </div>
+                <div class="numeral-cell">
+                  <div class="numeral-big" id="pvTimeline">—</div>
+                  <div class="numeral-lbl">Timeline Rows</div>
+                </div>
+              </div>
+
+              <div class="condition-flags" id="parseConditionFlags"></div>
+
+              <div class="sub-heading" style="margin-top:14px;">Preserved Evidence Index &amp; Entity Registry (<span id="pvEntities">0</span> Entities)</div>
+              <div id="parseIdsPreview" class="preserved-id-list"></div>
+
+              <div class="sub-heading" style="margin-top:16px;">Task-Prompt Checklist &amp; Report Schema (<span id="pvSchemaCount">0</span>)</div>
+              <div id="parseTaskChecklist" class="condition-flags" style="margin-bottom:8px;"></div>
+              <ol id="parseSchemaChecklist" class="schema-checklist"></ol>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 01: DOSSIER & REQUESTED REPORT SCHEMA -->
+      <section class="tab-panel" id="tab-dossier" role="tabpanel">
+        <div class="folio-header">
+          <div>
+            <div class="folio-kicker">Section 01 · Validated Analytical Dossier</div>
+            <h2 class="folio-title">Evidence-Qualified Conclusion &amp; Requested Report Sections</h2>
+          </div>
+        </div>
+
+        <div id="dossierEmpty" class="empty-slate">
+          <div class="empty-slate-title">Dossier ungenerated</div>
+          <p>Run validation and analysis from <strong>00 · Intake &amp; Parse</strong> to compile the two-column Stated vs. Inferred report, derived calibration assessment, and hash-locked verdict.</p>
+        </div>
+
+        <div id="dossierContent" class="hidden">
+          <div class="disposition-block">
+            <div class="disposition-row">
+              <span class="disposition-label" id="verdictDisposition">UNRESOLVED INVESTIGATION</span>
+              <span class="disposition-focus" id="verdictFocus"></span>
+            </div>
+            <h3 class="disposition-headline" id="verdictHeadline"></h3>
+            <p class="prose-block" id="verdictSummary"></p>
+          </div>
+
+          <div class="briefing-split">
+            <div class="briefing-card">
+              <div class="sub-heading">Plain-Language Summary &amp; Solvability</div>
+              <div class="solvability-line" id="solvabilityAnswerVal"></div>
+              <p class="prose-block" id="plainSummaryBox" style="font-size:14.5px;margin-top:6px;"></p>
+            </div>
+            <div class="briefing-card counter-card">
+              <div class="sub-heading">Mandatory Counter-Theory (Why Preferred Theory May Be Wrong)</div>
+              <p class="prose-block" id="counterTheoryBox" style="font-size:14.5px;margin-top:4px;"></p>
+            </div>
+          </div>
+
+          <div class="sub-heading">Derived Calibration Assessment (Formulaic from Ledger &amp; Audit — No Arbitrary Percentages)</div>
+          <div class="calibration-strip" id="calibrationStrip">
+            <div class="cal-cell">
+              <div class="cal-lbl">Evidence Strength</div>
+              <div class="cal-val" id="calStrength">—</div>
+              <div class="cal-ticks" id="tickStrength">▫▫▫▫</div>
+            </div>
+            <div class="cal-cell">
+              <div class="cal-lbl">Hypothesis Fit</div>
+              <div class="cal-val" id="calFit">—</div>
+              <div class="cal-ticks" id="tickFit">▫▫▫▫</div>
+            </div>
+            <div class="cal-cell">
+              <div class="cal-lbl">Evidence Completeness</div>
+              <div class="cal-val" id="calCompleteness">—</div>
+              <div class="cal-ticks" id="tickCompleteness">▫▫▫▫</div>
+            </div>
+            <div class="cal-cell">
+              <div class="cal-lbl">Attribution Certainty</div>
+              <div class="cal-val" id="calAttribution">—</div>
+              <div class="cal-ticks" id="tickAttribution">▫▫▫▫</div>
+            </div>
+          </div>
+          <p class="method-note" id="calibrationCriteriaNote"></p>
+
+          <div class="spread-header">
+            <div class="spread-col-label">Stated in Source (Verbatim Grounding)</div>
+            <div class="spread-col-label">Inferred by Veritas (Analytical Marginalia)</div>
+          </div>
+          <div id="dossierSectionsHost"></div>
+        </div>
+      </section>
+
+      <!-- TAB 02: EVIDENCE LEDGER & RECOVERED DOCUMENTS -->
+      <section class="tab-panel" id="tab-ledger" role="tabpanel">
+        <div class="folio-header">
+          <div>
+            <div class="folio-kicker">Section 02 · Structured Source Catalog</div>
+            <h2 class="folio-title">Preserved Evidence Ledger &amp; Recovered Documents</h2>
+          </div>
+        </div>
+
+        <div id="ledgerEmpty" class="empty-slate">
+          <div class="empty-slate-title">Ledger awaiting extraction</div>
+          <p>Preserved source IDs, reliability grades, custody gaps, and verification requirements populate automatically after Stage 1 (Extractor).</p>
+        </div>
+
+        <div id="ledgerContent" class="hidden">
+          <p class="method-note">Select column headers to sort. Click any row to expand chain-of-custody gaps, default provenance notes, and verbatim span citations.</p>
+          <div class="table-wrap">
+            <table class="data-table sortable" id="ledgerTable">
+              <thead>
+                <tr>
+                  <th data-sort="id">ID</th>
+                  <th data-sort="description">Description</th>
+                  <th data-sort="reliability">Reliability</th>
+                  <th data-sort="integrityStatus">Integrity</th>
+                  <th data-sort="corroborated">Corroboration</th>
+                  <th data-sort="custodian">Custody</th>
+                  <th>Verification Needed</th>
+                </tr>
+              </thead>
+              <tbody id="ledgerTableBody"></tbody>
+            </table>
+          </div>
+
+          <div id="recoveredDocsWrap" class="hidden" style="margin-top:24px;">
+            <div class="sub-heading">Recovered Documents — Authenticity, Relevance &amp; Candidate Match Module</div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Document</th>
+                    <th>Headers / Recipient / Consistency</th>
+                    <th>Authenticity</th>
+                    <th>Relevance &amp; Candidate Matches</th>
+                    <th>Reliability</th>
+                    <th>Spans</th>
+                  </tr>
+                </thead>
+                <tbody id="recoveredDocsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 03: VISUAL CHRONOLOGY RAIL & CLOCK-DRIFT UNCERTAINTY -->
+      <section class="tab-panel" id="tab-timeline" role="tabpanel">
+        <div class="folio-header">
+          <div>
+            <div class="folio-kicker">Section 03 · Chronological Reconstruction</div>
+            <h2 class="folio-title">Provisional Timeline, Interval Engine &amp; Clock-Drift Rail</h2>
+          </div>
+          <div class="folio-actions">
+            <button type="button" class="btn btn-sm" id="clockDriftToggle" aria-pressed="false">Highlight clock-drift order sensitivity</button>
+          </div>
+        </div>
+
+        <div id="timelineEmpty" class="empty-slate">
+          <div class="empty-slate-title">Chronology rail empty</div>
+          <p>Recorded timestamps, deterministic uncertainty intervals, sequence inversion pairs, and rule-out limits appear after Stage 2.</p>
+        </div>
+
+        <div id="timelineContent" class="hidden">
+          <div id="timelineIntervalBox" class="interval-summary-box hidden"></div>
+          <p class="method-note" id="timelineMethodNote">Recorded timestamps remain provisional unless source synchronization and independent corroboration are established. Horizontal bars represent clock-drift uncertainty intervals.</p>
+          <div class="chronology-rail" id="timelineRailHost"></div>
+        </div>
+      </section>
+
+      <!-- TAB 04: EVIDENCE x HYPOTHESIS MATRIX & COMPETING MECHANISMS -->
+      <section class="tab-panel" id="tab-matrix" role="tabpanel">
+        <div class="folio-header">
+          <div>
+            <div class="folio-kicker">Section 04 · Analysis of Competing Hypotheses</div>
+            <h2 class="folio-title">ACH Diagnostic Matrix, Discriminating Planner &amp; Conflict Graph</h2>
+          </div>
+        </div>
+
+        <div id="matrixEmpty" class="empty-slate">
+          <div class="empty-slate-title">Matrix awaiting Stage 3 analysis</div>
+          <p>Diagnosticity-ranked evidence rows, pairwise separating tests, access conflicts of interest, and mechanism-framed hypotheses appear after Stage 3.</p>
+        </div>
+
+        <div id="matrixContent" class="hidden">
+          <p class="method-note">Rows are sorted by deterministic ACH diagnosticity (<code>HIGH</code> / <code>MODERATE</code> / <code>LOW</code>). Oxblood left borders identify discriminating evidence. Click any matrix cell to open its rationale and source spans.</p>
+          <div class="table-wrap" id="matrixTableWrap"></div>
+
+          <div class="sub-heading" style="margin-top:24px;">Pairwise Discriminating-Evidence Planner</div>
+          <div id="discriminatingPairsHost"></div>
+
+          <div class="sub-heading" style="margin-top:24px;">Relationship &amp; Access Conflict-of-Interest Register</div>
+          <div id="accessConflictsHost"></div>
+
+          <div class="sub-heading" style="margin-top:26px;">Mechanism-Framed Competing Hypotheses</div>
+          <div id="hypothesesContent"></div>
+        </div>
+      </section>
+
+      <!-- TAB 05: CONTRADICTIONS & ROLE/STATEMENT TENSIONS -->
+      <section class="tab-panel" id="tab-contradictions" role="tabpanel">
+        <div class="folio-header">
+          <div>
+            <div class="folio-kicker">Section 05 · Evidentiary Friction</div>
+            <h2 class="folio-title">Strict Cross-Source Contradictions vs. Role/Statement Tensions</h2>
+          </div>
+        </div>
+
+        <div id="contradictionsEmpty" class="empty-slate">
+          <div class="empty-slate-title">Conflict ledger empty</div>
+          <p>Same-document restatements are filtered out deterministically. Surviving cross-source contradictions and role-vs-statement tensions render after Stage 2.</p>
+        </div>
+
+        <div id="contradictionsContent" class="hidden">
+          <div class="sub-heading">Strict Contradictions (Incompatible Claims Across Distinct Sources or Points)</div>
+          <div id="strictContradictionsHost"></div>
+
+          <div class="sub-heading" style="margin-top:26px;">Role, Motive &amp; Evidence Tensions (Non-Contradictory Scrutiny)</div>
+          <div id="tensionsHost"></div>
+        </div>
+      </section>
+
+      <!-- TAB 06: MONOGRAMMED SUSPECT FOLIOS & WITNESS OBSERVATIONS -->
+      <section class="tab-panel" id="tab-suspects" role="tabpanel">
+        <div class="folio-header">
+          <div>
+            <div class="folio-kicker">Section 06 · Actor &amp; Witness Dossiers</div>
+            <h2 class="folio-title">Four-Part Suspect Folios &amp; Witness Observation Limits</h2>
+          </div>
+        </div>
+        <p class="method-note">Method note: Motive, organizational role, and technical access establish scope of inquiry. They do not establish responsibility for an act.</p>
+
+        <div id="suspectsEmpty" class="empty-slate">
+          <div class="empty-slate-title">Actor folios unpopulated</div>
+          <p>Every suspect requires supporting, weakening, circumstantial, and unknown buckets; every witness requires reliability and observation limits.</p>
+        </div>
+
+        <div id="suspectsContent" class="hidden">
+          <div id="suspectsHost" class="suspects-stack"></div>
+
+          <div class="sub-heading" style="margin-top:26px;">Witness Reliability &amp; Vantage-Point Framework</div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Witness &amp; Type</th>
+                  <th>Vantage / Time / Certainty</th>
+                  <th>Reliability &amp; Bias</th>
+                  <th>Could Observe</th>
+                  <th>Could Not Observe</th>
+                  <th>Corroboration</th>
+                  <th>Spans</th>
+                </tr>
+              </thead>
+              <tbody id="witnessTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 07: FORENSIC AUDIT CERTIFICATE, VALIDATION & RUN HISTORY -->
+      <section class="tab-panel" id="tab-validation" role="tabpanel">
+        <div class="folio-header">
+          <div>
+            <div class="folio-kicker">Section 07 · Deterministic Verification &amp; Audit Trail</div>
+            <h2 class="folio-title">Forensic Audit Certificate, Stability &amp; Run History</h2>
+          </div>
+          <div class="folio-actions">
+            <button type="button" class="btn btn-sm" id="stabilityBtn" disabled>Run stability check (repeat Stage 5)</button>
+          </div>
+        </div>
+
+        <div id="validationEmpty" class="empty-slate">
+          <div class="empty-slate-title">No audit certificate issued yet</div>
+          <p>SHA-256 hash verification, distinct strong adversary flags, auto-relabeled statements, and inter-run diffs appear once Stage 5 completes.</p>
+        </div>
+
+        <div id="validationContent" class="hidden">
+          <div class="audit-certificate">
+            <div class="cert-header">
+              <span>VERITAS POST-DRAFT AUDIT CERTIFICATE</span>
+              <span class="mono-strong" id="certStatusLabel">—</span>
+            </div>
+            <table class="data-table compact">
+              <tbody id="validationSummaryBody"></tbody>
+            </table>
+          </div>
+
+          <div class="sub-heading" style="margin-top:22px;">Open Flags &amp; Adversarial Challenges</div>
+          <div id="openFlagsHost"></div>
+
+          <div class="sub-heading" style="margin-top:22px;">Validator Corrections Log (Auto-Relabeled &amp; Dropped Items)</div>
+          <div id="correctionsHost"></div>
+
+          <div class="sub-heading" style="margin-top:22px;">Alternative Readings of Ambiguous Evidence</div>
+          <div id="alternativeReadingsHost"></div>
+
+          <div class="sub-heading" style="margin-top:22px;">Unresolved Questions &amp; Missing Records</div>
+          <div id="unresolvedHost"></div>
+
+          <div class="sub-heading" style="margin-top:22px;">Stage Execution Ledger &amp; Inter-Run Diff</div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Stage</th>
+                  <th>Model</th>
+                  <th>Duration</th>
+                  <th>Repair Rounds</th>
+                  <th>Validation Status</th>
+                </tr>
+              </thead>
+              <tbody id="runStagesBody">
+                <tr><td colspan="5" class="muted-cell">No pipeline stages executed in this session.</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div id="stabilityResultBox" class="diff-box hidden"></div>
+          <div id="runDiffBox" class="diff-box hidden"></div>
+        </div>
+      </section>
+
+      <!-- TAB 08: ARCHIVAL RECORD QUERY LOG -->
+      <section class="tab-panel" id="tab-query" role="tabpanel">
+        <div class="folio-header">
+          <div>
+            <div class="folio-kicker">Section 08 · Direct Record Cross-Examination</div>
+            <h2 class="folio-title">Indexed Record Query Log</h2>
+          </div>
+        </div>
+
+        <form id="queryForm" class="query-form">
+          <input id="queryInput" type="text" class="input-plain" placeholder="Ask a factual question grounded in preserved IDs and spans..." autocomplete="off" />
+          <button type="submit" class="btn btn-primary" id="querySubmitBtn">Submit query</button>
+        </form>
+        <div class="query-presets">
+          <button type="button" class="btn btn-sm query-chip" data-q="List verified facts versus inferences with span IDs.">Facts vs. inferences</button>
+          <button type="button" class="btn btn-sm query-chip" data-q="What missing evidence would resolve the primary open flags?">Missing evidence</button>
+          <button type="button" class="btn btn-sm query-chip" data-q="State the strongest argument against blaming any single suspect.">Challenge attribution</button>
+        </div>
+        <div id="queryLog" class="query-log">
+          <div class="empty-note">No queries logged in this session. Responses separate [Stated in Source] from [Inferred by Veritas] and cite span IDs.</div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Right Sticky Source Traceability Rail -->
+    <aside class="source-rail" id="sourceRail" aria-label="Source traceability panel">
+      <div class="rail-header-bar">
+        <div>
+          <div class="rail-heading" style="border:none;padding:0;margin:0;">Source Traceability</div>
+          <div class="mono-sm" id="sourcePanelSub">Select any [SP-xxx], [E-xx], or cell</div>
+        </div>
+        <button type="button" class="btn btn-sm" id="closeSourcePanelBtn" title="Close source panel (s)">Close</button>
+      </div>
+
+      <div id="sourcePanelEmpty" class="empty-note" style="margin-top:14px;">
+        Select any citation chip, preserved ID row, or matrix cell to inspect the verbatim source span in full context alongside every dossier claim that cites it.
+      </div>
+
+      <div id="sourcePanelBody" class="hidden">
+        <div id="sourceEvidenceSummary" class="source-ev-box hidden"></div>
+        <div class="sub-heading" style="margin-top:14px;">Verbatim Source Context</div>
+        <div id="sourceContextList" class="source-context-list"></div>
+        <div class="sub-heading" style="margin-top:16px;">Dossier Claims Citing This Reference</div>
+        <ul id="citingClaimsList" class="citing-list"></ul>
+      </div>
+    </aside>
+  </div>
+
+  <div id="hoverTooltip" class="hover-tooltip hidden" role="tooltip"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
