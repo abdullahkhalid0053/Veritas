@@ -24,7 +24,7 @@
           <div class="masthead-brand">
             <span class="brand-wordmark">VERITAS</span>
             <span class="masthead-rule-dot" aria-hidden="true">/</span>
-            <span class="masthead-sub">Investigative Desk &amp; Forensic Evidence Ledger · Pipeline <span id="pipelineVer">v5.0</span></span>
+            <span class="masthead-sub">Investigative Desk &amp; Forensic Evidence Ledger · Pipeline <span id="pipelineVer">v6.0</span></span>
           </div>
           <div class="masthead-meta">
             <span>Source SHA-256: <code id="sourceHashVal">unparsed</code></span>
@@ -183,7 +183,7 @@
         <div class="intake-workspace">
           <!-- Left: Case Controls & Collapsible Records Binder -->
           <div class="intake-col-left">
-            <div class="intake-controls-4">
+            <div class="intake-controls-5">
               <div>
                 <label class="field-lbl" for="caseSelect">Case File Preset</label>
                 <select id="caseSelect" class="select-plain"></select>
@@ -191,6 +191,20 @@
               <div>
                 <label class="field-lbl" for="caseTitleInput">Case Title</label>
                 <input id="caseTitleInput" type="text" class="input-plain" />
+              </div>
+              <div>
+                <label class="field-lbl" for="domainAdapterSelect">Domain Adapter</label>
+                <select id="domainAdapterSelect" class="select-plain">
+                  <option value="auto">Auto-detect</option>
+                  <option value="homicide">Homicide</option>
+                  <option value="fraud">Fraud</option>
+                  <option value="cyber_intrusion">Cyber Intrusion</option>
+                  <option value="accident_reconstruction">Accident Reconstruction</option>
+                  <option value="missing_person">Missing Person</option>
+                  <option value="insider_theft">Insider Theft</option>
+                  <option value="document_forgery">Document Forgery</option>
+                  <option value="generic">Generic Engine</option>
+                </select>
               </div>
               <div>
                 <label class="field-lbl" for="modeSelect">Mode</label>
@@ -250,7 +264,9 @@
                 </div>
               </div>
 
+              <div id="domainBannerBox" class="diff-box hidden" style="margin:0 0 10px;"></div>
               <div class="condition-flags" id="parseConditionFlags"></div>
+              <div id="quarantinedPreviewBox" class="diff-box hidden" style="margin:10px 0 0;"></div>
 
               <div class="sub-heading" style="margin-top:14px;">Preserved Evidence Index &amp; Entity Registry (<span id="pvEntities">0</span> Entities)</div>
               <div id="parseIdsPreview" class="preserved-id-list"></div>
@@ -278,11 +294,14 @@
         </div>
 
         <div id="dossierContent" class="hidden">
+          <div id="legalBoundaryBox" class="legal-boundary-box hidden"></div>
           <div class="disposition-block">
             <div class="disposition-row">
               <span class="disposition-label" id="verdictDisposition">UNRESOLVED INVESTIGATION</span>
               <span class="disposition-focus" id="verdictFocus"></span>
             </div>
+            <div class="ladder-rail" id="verdictLadderBar"></div>
+            <div class="mono-sm" id="ladderMetaLine" style="margin:6px 0 8px;"></div>
             <h3 class="disposition-headline" id="verdictHeadline"></h3>
             <p class="prose-block" id="verdictSummary"></p>
           </div>
@@ -299,8 +318,19 @@
             </div>
           </div>
 
-          <div class="sub-heading">Derived Calibration Assessment (Formulaic from Ledger &amp; Audit — No Arbitrary Percentages)</div>
-          <div class="calibration-strip" id="calibrationStrip">
+          <div class="briefing-split" style="margin-top:12px;">
+            <div class="briefing-card">
+              <div class="sub-heading">Act vs. Intent Separation</div>
+              <p class="prose-block" id="actVsIntentVal" style="font-size:13.5px;margin-top:4px;">—</p>
+            </div>
+            <div class="briefing-card">
+              <div class="sub-heading">Cause vs. Manner Separation</div>
+              <p class="prose-block" id="causeVsMannerVal" style="font-size:13.5px;margin-top:4px;">—</p>
+            </div>
+          </div>
+
+          <div class="sub-heading" style="margin-top:16px;">Independent Calibration Dimensions (Evidence Ledger &amp; Ladder)</div>
+          <div class="calibration-strip cal-strip-5" id="calibrationStrip">
             <div class="cal-cell">
               <div class="cal-lbl">Evidence Strength</div>
               <div class="cal-val" id="calStrength">—</div>
@@ -312,14 +342,19 @@
               <div class="cal-ticks" id="tickFit">▫▫▫▫</div>
             </div>
             <div class="cal-cell">
-              <div class="cal-lbl">Evidence Completeness</div>
+              <div class="cal-lbl">Completeness</div>
               <div class="cal-val" id="calCompleteness">—</div>
               <div class="cal-ticks" id="tickCompleteness">▫▫▫▫</div>
             </div>
             <div class="cal-cell">
-              <div class="cal-lbl">Attribution Certainty</div>
+              <div class="cal-lbl">Attribution</div>
               <div class="cal-val" id="calAttribution">—</div>
               <div class="cal-ticks" id="tickAttribution">▫▫▫▫</div>
+            </div>
+            <div class="cal-cell">
+              <div class="cal-lbl">Intent</div>
+              <div class="cal-val" id="calIntent">—</div>
+              <div class="cal-ticks" id="tickIntent">▫▫▫▫</div>
             </div>
           </div>
           <p class="method-note" id="calibrationCriteriaNote"></p>
@@ -405,6 +440,7 @@
 
         <div id="timelineContent" class="hidden">
           <div id="timelineIntervalBox" class="interval-summary-box hidden"></div>
+          <div id="clockEngineTableWrap" class="table-wrap hidden" style="margin-bottom:14px;"></div>
           <p class="method-note" id="timelineMethodNote">Recorded timestamps remain provisional unless source synchronization and independent corroboration are established. Horizontal bars represent clock-drift uncertainty intervals.</p>
           <div class="chronology-rail" id="timelineRailHost"></div>
         </div>
@@ -427,6 +463,9 @@
         <div id="matrixContent" class="hidden">
           <p class="method-note">Rows are sorted by deterministic ACH diagnosticity (<code>HIGH</code> / <code>MODERATE</code> / <code>LOW</code>). Oxblood left borders identify discriminating evidence. Click any matrix cell to open its rationale and source spans.</p>
           <div class="table-wrap" id="matrixTableWrap"></div>
+
+          <div class="sub-heading" style="margin-top:24px;">Identity Chain Convergence &amp; Weaknesses</div>
+          <div id="identityChainsHost"></div>
 
           <div class="sub-heading" style="margin-top:24px;">Pairwise Discriminating-Evidence Planner</div>
           <div id="discriminatingPairsHost"></div>
@@ -456,6 +495,9 @@
         <div id="contradictionsContent" class="hidden">
           <div class="sub-heading">Strict Contradictions (Incompatible Claims Across Distinct Sources or Points)</div>
           <div id="strictContradictionsHost"></div>
+
+          <div class="sub-heading" style="margin-top:26px;">Apparent Contradictions (Resolved Under Stated Clock / Assumption)</div>
+          <div id="apparentContradictionsHost"></div>
 
           <div class="sub-heading" style="margin-top:26px;">Role, Motive &amp; Evidence Tensions (Non-Contradictory Scrutiny)</div>
           <div id="tensionsHost"></div>
@@ -529,6 +571,7 @@
           </div>
 
           <div class="sub-heading" style="margin-top:22px;">Open Flags &amp; Adversarial Challenges</div>
+          <div id="redTeamCaseBox" class="diff-box hidden" style="margin:0 0 12px;"></div>
           <div id="openFlagsHost"></div>
 
           <div class="sub-heading" style="margin-top:22px;">Validator Corrections Log (Auto-Relabeled &amp; Dropped Items)</div>

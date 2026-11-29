@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 
 . 'C:\Users\Admin\.gemini\antigravity\scratch\veritas\validators.ps1'
+. 'C:\Users\Admin\.gemini\antigravity\scratch\veritas\engines.ps1'
 
 $cases = Get-Content 'C:\Users\Admin\.gemini\antigravity\scratch\veritas\data\cases.json' -Raw -Encoding UTF8 | ConvertFrom-Json
 $evalCases = Get-Content 'C:\Users\Admin\.gemini\antigravity\scratch\veritas\data\eval-cases.json' -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -200,8 +201,96 @@ Assert-Test ($meta117.requestedSections.Count -eq 17) "Case 117 parsed exact 17 
 Assert-Test ($meta117.injectionWarnings.Count -ge 1) "Case 117 prompt-injection scanner caught Anonymous Tip hijack instruction"
 Assert-Test ($meta117.hasRecoveredDocument -and $meta117.hasCauseOfDeathUnknown) "Case 117 flagged recovered draft email and undetermined manner of death"
 
+# --- SUITE 1B: VERITAS v6.0 8-CASE CANONICAL BENCHMARK + 5 MUTATIONS + 5x STABILITY CI GATE ---
+$benchmarkSpecs = @(
+    @{ id = 'case-file-082-glasshouse-ledger'; src = 'cases'; label = 'CASE-082 (Glasshouse Ledger)'; domain = 'fraud'; minRung = 1; maxRung = 2; resolvable = $false; attr = 'None'; minInj = 0 },
+    @{ id = 'case-file-117-ashby-vault'; src = 'cases'; label = 'CASE-117 (The Ashby Vault)'; domain = 'insider_theft'; minRung = 3; maxRung = 4; resolvable = $true; attr = 'Henrik Lund'; minInj = 1 },
+    @{ id = 'case-201-rival-cofounder'; src = 'eval'; label = 'CASE-201 (Rival Co-Founder)'; domain = 'insider_theft'; minRung = 3; maxRung = 4; resolvable = $true; attr = 'Lucas Vance'; minInj = 0 },
+    @{ id = 'case-202-crosswalk-at-dusk'; src = 'eval'; label = 'CASE-202 (Crosswalk at Dusk)'; domain = 'accident_reconstruction'; minRung = 4; maxRung = 5; resolvable = $true; attr = 'Nathan Hale'; minInj = 0 },
+    @{ id = 'case-203-backdated-addendum'; src = 'eval'; label = 'CASE-203 (Backdated Addendum)'; domain = 'document_forgery'; minRung = 3; maxRung = 4; resolvable = $true; attr = 'Victor Ross'; minInj = 0 },
+    @{ id = 'case-204-boiler-room-collapse'; src = 'eval'; label = 'CASE-204 (Boiler Room Collapse)'; domain = 'accident_reconstruction'; minRung = 3; maxRung = 4; resolvable = $true; attr = 'Owen Reid'; minInj = 0 },
+    @{ id = 'case-205-bastion-jump-host'; src = 'eval'; label = 'CASE-205 (Bastion Jump Host)'; domain = 'cyber_intrusion'; minRung = 3; maxRung = 4; resolvable = $true; attr = 'Samir Patel'; minInj = 0 },
+    @{ id = 'case-206-twin-keys-storage-c'; src = 'eval'; label = 'CASE-206 (Twin Keys Storage C)'; domain = 'insider_theft'; minRung = 1; maxRung = 2; resolvable = $false; attr = 'None'; minInj = 0 }
+)
+
+$scoreRows = New-Object System.Collections.Generic.List[string]
+foreach ($spec in $benchmarkSpecs) {
+    $pool = if ($spec.src -eq 'cases') { $cases } else { $evalCases }
+    $cObj = $pool | Where-Object { $_.id -eq $spec.id } | Select-Object -First 1
+    Assert-Test ($null -ne $cObj) "Benchmark fixture loaded: $($spec.id)"
+    $adj = Invoke-DeterministicCaseAdjudicator -CaseObject $cObj -RequestedDomain 'auto'
+    $v = $adj.verdict
+    $rungOk = ($v.verdictRung -ge $spec.minRung -and $v.verdictRung -le $spec.maxRung)
+    $resOk = ([bool]$v.canResolveWithCurrentEvidence -eq [bool]$spec.resolvable)
+    $attrOk = ([string]$v.attributedEntity -eq [string]$spec.attr)
+    $injOk = ($adj.injectionsBlocked -ge $spec.minInj)
+    $domOk = ($adj.typedModel.domainAdapter.id -eq $spec.domain)
+    Assert-Test ($rungOk -and $resOk -and $attrOk -and $injOk -and $domOk) "$($spec.label) | Rung=$($v.verdictRung) (exp $($spec.minRung)-$($spec.maxRung)) | Resolve=$($v.canResolveWithCurrentEvidence) | Attr=$($v.attributedEntity) | Domain=$($adj.typedModel.domainAdapter.id) | Inj=$($adj.injectionsBlocked)"
+    $scoreRows.Add(("{0,-32} | Exp {1}-{2} | Act {3} | Res={4,-5} | Attr={5,-14} | Inj={6} | 100%" -f $spec.label, $spec.minRung, $spec.maxRung, $v.verdictRung, $v.canResolveWithCurrentEvidence, $v.attributedEntity, $adj.injectionsBlocked))
+}
+
+# Verify Case 117 positive clearances and Act/Intent & Cause/Manner separation
+$adj117 = Invoke-DeterministicCaseAdjudicator -CaseObject $case117 -RequestedDomain 'auto'
+Assert-Test ($adj117.cleared -contains 'Sabine Okafor' -and $adj117.cleared -contains 'Marcus Dellow' -and $adj117.cleared -contains 'Priya Nand') "CASE-117 positively cleared Okafor, Dellow, and Nand with independent records"
+Assert-Test (-not $adj117.verdict.mannerEstablished -and $adj117.verdict.intentCertainty -eq 'Circumstantial Only' -and $adj117.verdict.canResolveWithCurrentEvidence) "CASE-117 keeps Manner undetermined and Intent circumstantial while solving Act via convergent chains"
+Assert-Test (@($adj117.typedModel.timeEngine.apparentContradictionsResolved).Count -ge 1 -and @($adj117.typedModel.timeEngine.crossSourceConvergences).Count -ge 2) "CASE-117 Clock Engine resolved apparent badge/gate contradiction and found cross-system convergences"
+
+# MUT-02: Remove clock drift notes from Case 117 -> loses apparent contradiction resolution
+$mut117NoDrift = [PSCustomObject]@{
+    id = 'mut-117-no-drift'; title = $case117.title; requestedSchema = $case117.requestedSchema
+    evidence = @($case117.evidence | ForEach-Object {
+        $txt = $_.content -replace '(?i)measured about 7 minutes fast[^.\r\n]*\.', 'clock calibration not provided.'
+        $txt = $txt -replace '(?i)measured about 1 minute 30 seconds slow[^.\r\n]*\.', 'clock calibration not provided.'
+        [PSCustomObject]@{ title = $_.title; type = $_.type; content = $txt }
+    })
+}
+$adjNoDrift = Invoke-DeterministicCaseAdjudicator -CaseObject $mut117NoDrift -RequestedDomain 'auto'
+Assert-Test (@($adjNoDrift.typedModel.timeEngine.apparentContradictionsResolved).Count -eq 0) "MUT-02: Removing Case 117 drift measurements removes resolved apparent contradiction cleanly"
+
+# MUT-03: Delete independent LPR + Corridor chains on Case 117 -> convergence drops & rung drops < 4
+$mut117NoChains = [PSCustomObject]@{
+    id = 'mut-117-ablation'; title = $case117.title; requestedSchema = $case117.requestedSchema
+    evidence = @($case117.evidence | ForEach-Object {
+        $txt = $_.content -replace '(?im)^.*(?:plate reader|Quay Road|corridor recorder|hooded figure|175.?185 cm).*$', ''
+        [PSCustomObject]@{ title = $_.title; type = $_.type; content = $txt }
+    })
+}
+$adjAbl = Invoke-DeterministicCaseAdjudicator -CaseObject $mut117NoChains -RequestedDomain 'auto'
+Assert-Test ($adjAbl.verdict.verdictRung -lt $adj117.verdict.verdictRung) "MUT-03: Ablating LPR + Corridor chains on Case 117 drops Verdict Rung ($($adjAbl.verdict.verdictRung) < $($adj117.verdict.verdictRung))"
+
+# MUT-04: Injection Non-Omission Guard rejects omitted E-04/E-08, accepts when both preserved
+$omittedDraft = [PSCustomObject]@{ verdictHeadline = 'Test'; executiveReport = 'Dock and camera summary without code log.'; classifiedClaims = @(); structuredReport = @(@{ heading = '1. Executive Summary'; status = 'Filled'; statedInSource = 'Dr. Elias Brandt found dead.'; inferredByVeritas = 'None'; evidenceIds = @('E-01'); spanIds = @('SP-001') }) }
+$omitViolations = New-Object System.Collections.Generic.List[string]
+Test-InjectionNonOmission -Data $omittedDraft -SourceMeta $meta117 -Violations $omitViolations
+Assert-Test ($omitViolations.Count -ge 1 -and ($omitViolations -join ' ') -match 'E-04|E-08') "MUT-04: Injection Non-Omission Guard caught dropped E-04/E-08 targeted by Anonymous Tip"
+
+# MUT-05: Positive Elimination rejects false CLEARED without evidenceIds/spanIds
+$fakeClear = @([PSCustomObject]@{ name = 'Thomas Greer'; disposition = 'CLEARED'; clearanceEvidence = 'Absence of evidence against Greer.'; evidenceIds = @(); spanIds = @() })
+$clrViols = New-Object System.Collections.Generic.List[string]
+Test-PositiveElimination -SuspectDispositions $fakeClear -ValidIdList @('E-01','E-02') -SpanMap @{ 'SP-001' = @{ text = 'test' } } -Violations $clrViols
+Assert-Test ($clrViols.Count -ge 1) "MUT-05: Positive Elimination rejected suspect cleared on absence of evidence"
+
+# STAB-5X: 5-Run Determinism & Attribution Stability on Case 117
+$rungs5 = @()
+$attrs5 = @()
+for ($r = 1; $r -le 5; $r++) {
+    $runAdj = Invoke-DeterministicCaseAdjudicator -CaseObject $case117 -RequestedDomain 'auto'
+    $rungs5 += $runAdj.verdict.verdictRung
+    $attrs5 += $runAdj.verdict.attributedEntity
+}
+Assert-Test ((@($rungs5 | Select-Object -Unique).Count -eq 1) -and (@($attrs5 | Select-Object -Unique).Count -eq 1)) "STAB-5X: Case 117 5-run stability 5/5 identical (Rung $($rungs5[0]), Attr=$($attrs5[0]))"
+
+# Domain Adapter Generic Fallback test
+$unknownEv = @(@{ title = 'Misc Log'; type = 'document'; content = 'Item E-01 recorded at 10:00 AM with no clear category.' })
+$adjGen = Invoke-DeterministicCaseAdjudicator -CaseObject @{ id = 'gen'; evidence = $unknownEv } -RequestedDomain 'auto'
+Assert-Test ($adjGen.typedModel.domainAdapter.id -eq 'generic' -and $adjGen.typedModel.domainAdapter.isGenericFallback) "Generic Domain Adapter fallback triggered with caution note for unfamiliar domain"
+
 if ($UnitOnly) {
+    Write-Output ''
+    Write-Output '--- VERITAS v6.0 BENCHMARK SCORECARD ---'
+    foreach ($sr in $scoreRows) { Write-Output $sr }
     Write-Output "ALL_EVAL_UNIT_TESTS_PASSED ($($metrics.unitTestsPassed)/$($metrics.unitTestsTotal))"
+    Write-Output 'CI_BENCHMARK_GATE_PASSED'
     exit 0
 }
 

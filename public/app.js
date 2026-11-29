@@ -53,6 +53,7 @@
     caseSelect: document.getElementById('caseSelect'),
     caseTitleInput: document.getElementById('caseTitleInput'),
     modeSelect: document.getElementById('modeSelect'),
+    domainAdapterSelect: document.getElementById('domainAdapterSelect'),
     subjectTypeSelect: document.getElementById('subjectTypeSelect'),
     dropZone: document.getElementById('dropZone'),
     fileUploadInput: document.getElementById('fileUploadInput'),
@@ -66,6 +67,8 @@
     pipelineStatusMsg: document.getElementById('pipelineStatusMsg'),
     injectionAlertBox: document.getElementById('injectionAlertBox'),
     errorAlert: document.getElementById('errorAlert'),
+    domainBannerBox: document.getElementById('domainBannerBox'),
+    quarantinedPreviewBox: document.getElementById('quarantinedPreviewBox'),
     pvSpans: document.getElementById('pvSpans'),
     pvIds: document.getElementById('pvIds'),
     pvPeople: document.getElementById('pvPeople'),
@@ -78,21 +81,28 @@
     parseSchemaChecklist: document.getElementById('parseSchemaChecklist'),
     dossierEmpty: document.getElementById('dossierEmpty'),
     dossierContent: document.getElementById('dossierContent'),
+    legalBoundaryBox: document.getElementById('legalBoundaryBox'),
     verdictDisposition: document.getElementById('verdictDisposition'),
     verdictFocus: document.getElementById('verdictFocus'),
+    verdictLadderBar: document.getElementById('verdictLadderBar'),
+    ladderMetaLine: document.getElementById('ladderMetaLine'),
     verdictHeadline: document.getElementById('verdictHeadline'),
     verdictSummary: document.getElementById('verdictSummary'),
     solvabilityAnswerVal: document.getElementById('solvabilityAnswerVal'),
     plainSummaryBox: document.getElementById('plainSummaryBox'),
     counterTheoryBox: document.getElementById('counterTheoryBox'),
+    actVsIntentVal: document.getElementById('actVsIntentVal'),
+    causeVsMannerVal: document.getElementById('causeVsMannerVal'),
     calStrength: document.getElementById('calStrength'),
     calFit: document.getElementById('calFit'),
     calCompleteness: document.getElementById('calCompleteness'),
     calAttribution: document.getElementById('calAttribution'),
+    calIntent: document.getElementById('calIntent'),
     tickStrength: document.getElementById('tickStrength'),
     tickFit: document.getElementById('tickFit'),
     tickCompleteness: document.getElementById('tickCompleteness'),
     tickAttribution: document.getElementById('tickAttribution'),
+    tickIntent: document.getElementById('tickIntent'),
     calibrationCriteriaNote: document.getElementById('calibrationCriteriaNote'),
     dossierSectionsHost: document.getElementById('dossierSectionsHost'),
     ledgerEmpty: document.getElementById('ledgerEmpty'),
@@ -103,18 +113,21 @@
     timelineEmpty: document.getElementById('timelineEmpty'),
     timelineContent: document.getElementById('timelineContent'),
     timelineIntervalBox: document.getElementById('timelineIntervalBox'),
+    clockEngineTableWrap: document.getElementById('clockEngineTableWrap'),
     timelineRailHost: document.getElementById('timelineRailHost'),
     clockDriftToggle: document.getElementById('clockDriftToggle'),
     timelineMethodNote: document.getElementById('timelineMethodNote'),
     matrixEmpty: document.getElementById('matrixEmpty'),
     matrixContent: document.getElementById('matrixContent'),
     matrixTableWrap: document.getElementById('matrixTableWrap'),
+    identityChainsHost: document.getElementById('identityChainsHost'),
     discriminatingPairsHost: document.getElementById('discriminatingPairsHost'),
     accessConflictsHost: document.getElementById('accessConflictsHost'),
     hypothesesContent: document.getElementById('hypothesesContent'),
     contradictionsEmpty: document.getElementById('contradictionsEmpty'),
     contradictionsContent: document.getElementById('contradictionsContent'),
     strictContradictionsHost: document.getElementById('strictContradictionsHost'),
+    apparentContradictionsHost: document.getElementById('apparentContradictionsHost'),
     tensionsHost: document.getElementById('tensionsHost'),
     suspectsEmpty: document.getElementById('suspectsEmpty'),
     suspectsContent: document.getElementById('suspectsContent'),
@@ -125,6 +138,7 @@
     stabilityBtn: document.getElementById('stabilityBtn'),
     certStatusLabel: document.getElementById('certStatusLabel'),
     validationSummaryBody: document.getElementById('validationSummaryBody'),
+    redTeamCaseBox: document.getElementById('redTeamCaseBox'),
     openFlagsHost: document.getElementById('openFlagsHost'),
     correctionsHost: document.getElementById('correctionsHost'),
     alternativeReadingsHost: document.getElementById('alternativeReadingsHost'),
@@ -197,9 +211,9 @@
     if (status === 'VALIDATED') {
       el.validationStatusBadge.classList.add('status-validated');
       el.validationStatusBadge.textContent = '■ Validated';
-    } else if (status === 'VALIDATED WITH OPEN FLAGS') {
+    } else if (String(status || '').startsWith('VALIDATED WITH')) {
       el.validationStatusBadge.classList.add('status-flags');
-      el.validationStatusBadge.textContent = '▲ Validated w/ flags';
+      el.validationStatusBadge.textContent = `▲ ${status}`;
     } else if (status === 'FAILED VALIDATION') {
       el.validationStatusBadge.classList.add('status-failed');
       el.validationStatusBadge.textContent = '× Failed validation';
@@ -368,10 +382,11 @@
       return;
     }
     try {
+      const domainAdapter = el.domainAdapterSelect ? el.domainAdapterSelect.value : 'auto';
       const res = await fetch('/api/parse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ evidence: valid, caseMeta: state.activeCaseMeta })
+        body: JSON.stringify({ evidence: valid, caseMeta: state.activeCaseMeta, domainAdapter })
       });
       const data = await res.json();
       if (!data.ok) return;
@@ -388,12 +403,31 @@
       el.pvTimeline.textContent = String(data.sourceTimelineRows.length);
       el.pvEntities.textContent = String((data.sourceEntities || []).length);
 
+      const da = data.domainAdapter;
+      if (da && el.domainBannerBox) {
+        const lad = data.verdictLadderPreview || {};
+        el.domainBannerBox.innerHTML = `<strong>Domain Adapter:</strong> ${esc(da.label)} (<code>${esc(da.id)}</code>) · <strong>Typed Claims:</strong> ${data.typedCaseSummary?.claimCount || 0} · <strong>Pre-Analysis Ladder:</strong> ${esc(lad.verdictRungLabel || '—')}${da.isGenericFallback ? `<br/><span class="ep-tag ep-assumption" style="margin-top:4px;">GENERIC FALLBACK CAUTION</span> ${esc(da.cautionNote)}` : ''}`;
+        el.domainBannerBox.classList.remove('hidden');
+      }
+
       const inj = data.injectionWarnings || [];
       if (inj.length) {
         el.injectionAlertBox.textContent = `PROMPT-INJECTION DEFENSE ACTIVE (${inj.length} warning): ${inj.map((w) => `[${w.spanId}] "${w.matchedPattern}"`).join(' · ')}. Case records are isolated as untrusted data.`;
         el.injectionAlertBox.classList.remove('hidden');
       } else {
         el.injectionAlertBox.classList.add('hidden');
+      }
+
+      const qClaims = data.quarantinedInjections || [];
+      if (el.quarantinedPreviewBox) {
+        if (qClaims.length || (data.duplicateDocumentVersions || []).length) {
+          const parts = qClaims.map((q) => `<div><strong>${esc(q.claimId)} [${esc(q.sourceSpan)} · QUARANTINED REJECTED]:</strong> ${esc(q.text)}</div>`);
+          (data.duplicateDocumentVersions || []).forEach((d) => parts.push(`<div><strong>CONFLICTING VERSION:</strong> ${esc(d.title)}</div>`));
+          el.quarantinedPreviewBox.innerHTML = parts.join('');
+          el.quarantinedPreviewBox.classList.remove('hidden');
+        } else {
+          el.quarantinedPreviewBox.classList.add('hidden');
+        }
       }
 
       const flags = [
@@ -550,7 +584,7 @@
       state.dossier.verdict = s5.data;
 
       const vStat = s5.validationStatus || 'FAILED VALIDATION';
-      setPipeState('verdict', vStat === 'VALIDATED' ? 'done' : 'error', vStat, `${s5.model} · R${s5.repairRounds}`);
+      setPipeState('verdict', vStat.startsWith('VALIDATED') ? 'done' : 'error', vStat, `${s5.model} · R${s5.repairRounds}`);
       setStatusSeal(vStat);
       el.artifactHashVal.textContent = (s5.shippedArtifactHash || '').slice(0, 12);
 
@@ -583,10 +617,11 @@
 
   async function callStage(stage, payload) {
     const subjectType = el.subjectTypeSelect ? el.subjectTypeSelect.value : 'fictional';
+    const domainAdapter = el.domainAdapterSelect ? el.domainAdapterSelect.value : 'auto';
     const res = await fetch('/api/agent/stage', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ stage, subjectType, ...payload })
+      body: JSON.stringify({ stage, subjectType, domainAdapter, ...payload })
     });
     const json = await res.json();
     if (!res.ok || !json.ok) {
@@ -627,26 +662,9 @@
     const wits = ex.witnessAssessments || [];
     setBinderCount('cnt-suspects', `${susp.length}/${wits.length}`);
 
-    el.suspectsHost.innerHTML = susp.map((s) => `
-      <article class="suspect-record">
-        <div class="suspect-head">
-          <div class="suspect-id-wrap">
-            <span class="monogram-stamp">${esc(initials(s.name))}</span>
-            <div>
-              <h3>${esc(s.name)}</h3>
-              <div class="mono-sm">${esc(s.role)}</div>
-            </div>
-          </div>
-          <div>${citeChipsHtml(s.evidenceIds, s.spanIds)}</div>
-        </div>
-        <div class="suspect-buckets">
-          <div class="bucket-box"><h4>Supporting evidence</h4>${esc(s.supportingEvidence)}</div>
-          <div class="bucket-box"><h4>Weakening evidence</h4>${esc(s.weakeningEvidence)}</div>
-          <div class="bucket-box"><h4>Circumstantial evidence</h4>${esc(s.circumstantialEvidence)}</div>
-          <div class="bucket-box"><h4>Unknowns</h4>${esc(s.unknowns)}</div>
-          ${s.whatWouldChangeAssessment ? `<div class="bucket-box full"><h4>What would change assessment</h4>${esc(s.whatWouldChangeAssessment)}</div>` : ''}
-        </div>
-      </article>`).join('');
+    const elims = state.parsed?.eliminations || [];
+    const disps = state.dossier.verdict?.suspectDispositions || [];
+    renderSuspectCards(susp, elims, disps);
 
     el.witnessTableBody.innerHTML = wits.map((w) => `
       <tr>
@@ -658,6 +676,37 @@
         <td>${esc(w.corroborationStatus)}</td>
         <td>${citeChipsHtml([], w.spanIds)}</td>
       </tr>`).join('');
+  }
+
+  function renderSuspectCards(susp, elims, disps) {
+    el.suspectsHost.innerHTML = (susp || []).map((s) => {
+      const dMatch = (disps || []).find((d) => String(d.name || '').toLowerCase() === String(s.name || '').toLowerCase());
+      const eMatch = (elims || []).find((e) => String(e.name || '').toLowerCase() === String(s.name || '').toLowerCase());
+      const disp = dMatch?.disposition || eMatch?.disposition || 'INSUFFICIENT_DATA';
+      const badgeCls = disp === 'CLEARED' ? 'cleared' : (disp === 'ACTIVE_SUSPECT' ? 'active' : 'insufficient');
+      const badgeText = disp === 'CLEARED' ? 'CLEARED · POSITIVE EVIDENCE' : (disp === 'ACTIVE_SUSPECT' ? 'ACTIVE SUSPECT · CONVERGENT LINKS' : 'INSUFFICIENT DATA · NOT CLEARED');
+      const clearNote = dMatch?.clearanceEvidence || eMatch?.weakeningNote || 'Absence of evidence is not positive clearance.';
+      return `
+      <article class="suspect-record">
+        <div class="suspect-head">
+          <div class="suspect-id-wrap">
+            <span class="monogram-stamp">${esc(initials(s.name))}</span>
+            <div>
+              <h3>${esc(s.name)} <span class="elim-badge ${badgeCls}">${esc(badgeText)}</span></h3>
+              <div class="mono-sm">${esc(s.role)}</div>
+            </div>
+          </div>
+          <div>${citeChipsHtml(dMatch?.evidenceIds || s.evidenceIds, dMatch?.spanIds || s.spanIds)}</div>
+        </div>
+        <div class="suspect-buckets">
+          <div class="bucket-box"><h4>Supporting evidence</h4>${esc(s.supportingEvidence)}</div>
+          <div class="bucket-box"><h4>Weakening &amp; Positive Clearance Basis</h4>${esc(s.weakeningEvidence)}<br/><span class="mono-sm">${esc(clearNote)}</span></div>
+          <div class="bucket-box"><h4>Circumstantial evidence</h4>${esc(s.circumstantialEvidence)}</div>
+          <div class="bucket-box"><h4>Unknowns</h4>${esc(s.unknowns)}</div>
+          ${s.whatWouldChangeAssessment ? `<div class="bucket-box full"><h4>What would change assessment</h4>${esc(s.whatWouldChangeAssessment)}</div>` : ''}
+        </div>
+      </article>`;
+    }).join('');
   }
 
   function renderLedgerTable() {
@@ -674,25 +723,29 @@
     el.ledgerTableBody.innerHTML = rows.map((r) => {
       const expanded = state.expandedLedger.has(r.id);
       const qr = r.qualityRubric || {};
+      const ind = (state.parsed?.evidenceIndependence || []).find((x) => x.id === r.id) || {};
       return `
         <tr class="ledger-main-row" data-id="${esc(r.id)}" style="cursor:pointer;">
           <td class="mono-strong">${esc(r.id)}</td>
           <td>${esc(r.description)}</td>
           <td class="mono">${esc(r.reliability)}</td>
-          <td class="mono">${esc(r.integrityStatus)}</td>
-          <td class="mono">${r.corroborated ? 'Corroborated' : 'Uncorroborated'}</td>
-          <td class="mono">${esc(r.custodian || 'not provided')}</td>
-          <td>${esc(r.verificationNeeded)}</td>
+          <td class="mono">${esc(ind.integrity || r.integrityStatus)}</td>
+          <td class="mono">${(ind.independentCorroborationIds || []).length ? `${ind.independentCorroborationIds.length} ind. (${ind.independentCorroborationIds.join(', ')})` : (r.corroborated ? 'Corroborated' : 'Uncorroborated')}</td>
+          <td class="mono">${esc(ind.chainOfCustody || r.custodian || 'not provided')}</td>
+          <td>${esc(ind.verificationCriteria || r.verificationNeeded)}</td>
         </tr>
         ${expanded ? `
         <tr class="expand-row">
           <td colspan="7">
             <div class="rubric-strip">
-              <span class="rubric-pill">Provenance: ${esc(qr.provenance || 'Not provided')}</span>
-              <span class="rubric-pill">Integrity: ${esc(qr.integrity || r.integrityStatus)}</span>
-              <span class="rubric-pill">Corroboration: ${esc(qr.corroboration || (r.corroborated ? 'Corroborated' : 'Uncorroborated'))}</span>
-              <span class="rubric-pill">Custody: ${esc(qr.custody || 'Gaps noted')}</span>
+              <span class="rubric-pill">Provenance: ${esc(ind.provenance || qr.provenance || 'not provided')}</span>
+              <span class="rubric-pill">Integrity: ${esc(ind.integrity || qr.integrity || r.integrityStatus)}</span>
+              <span class="rubric-pill">Custody: ${esc(ind.chainOfCustody || qr.custody || 'not provided')}</span>
+              <span class="rubric-pill">Clock: ${esc(ind.clockReliability || 'not provided')}</span>
+              <span class="rubric-pill">System Group: ${esc(ind.systemIndependenceGroup || 'not provided')}</span>
+              <span class="rubric-pill">Custodian Group: ${esc(ind.custodianIndependenceGroup || 'not provided')}</span>
             </div>
+            <div><strong>Independent Corroboration (distinct systems &amp; custodians only):</strong> <code>${(ind.independentCorroborationIds || []).join(', ') || 'None'}</code></div>
             <div><strong>Provenance:</strong> Date: <code>${esc(r.collectionDate || 'not provided')}</code> · Method: <code>${esc(r.collectionMethod || 'not provided')}</code> · Custodian: <code>${esc(r.custodian || 'not provided')}</code></div>
             <div><strong>Chain-of-custody gaps:</strong> ${esc(r.chainOfCustodyGaps)}</div>
             <div><strong>Stated in source:</strong> <span class="mono">${esc(r.statedInSource)}</span></div>
@@ -751,25 +804,49 @@
             <td>${citeChipsHtml(t.evidenceIds, t.spanIds)}</td>
           </tr>`).join('') + `</tbody></table></div>`
       : '<div class="empty-note">No role/statement tensions recorded.</div>';
+
+    const iaApparent = ce.timelineIntervalAnalysis?.apparentContradictionsResolved || [];
+    const llmApparent = ce.apparentContradictions || [];
+    if (el.apparentContradictionsHost) {
+      const appRows = llmApparent.length
+        ? llmApparent.map((ac) => `<div class="conflict-row"><strong>${esc(ac.title)}</strong><div class="mono-sm">Assumption: ${esc(ac.assumptionUsed)}</div><p class="prose-block" style="margin:4px 0 0;font-size:13px;">${esc(ac.resolutionExplanation)}</p></div>`)
+        : iaApparent.map((ac) => `<div class="conflict-row"><strong>Apparent Ordering Conflict Resolved</strong><div class="mono-sm">${esc(ac.rawConflict)}</div><div>${esc(ac.resolution)}</div><div class="mono-sm">Assumption: ${esc(ac.assumption)}</div></div>`);
+      el.apparentContradictionsHost.innerHTML = appRows.length ? appRows.join('') : '<div class="empty-note">No apparent contradictions requiring clock-drift assumption resolution.</div>';
+    }
   }
 
   function renderTimelineRail() {
     const ce = state.dossier.crossexamine;
     if (!ce) return;
 
-    const ia = ce.timelineIntervalAnalysis;
+    const ia = ce.timelineIntervalAnalysis || state.parsed?.timelineIntervalPreview;
     if (ia) {
       el.timelineIntervalBox.classList.remove('hidden');
       const invCount = (ia.invertiblePairs || []).length;
+      const conv = ia.crossSourceConvergences || [];
       el.timelineIntervalBox.innerHTML = `
         <div>
-          <strong>Timeline Interval Engine (±${esc(ia.driftAppliedMin)}m drift):</strong> ${invCount} invertible sequence pair(s) detected.<br/>
-          <span class="mono-sm">${(ia.invertiblePairs || []).slice(0, 3).map((p) => `${p.eventA} <-> ${p.eventB}`).join(' | ') || 'No overlapping intervals detected.'}</span>
+          <strong>Clock &amp; Interval Engine (<code>corrected = raw + correction</code>):</strong> ${invCount} overlapping pair(s), ${conv.length} cross-source convergence(s).<br/>
+          <span class="mono-sm">${conv.length ? conv.map((c) => `${esc(c.eventA)} &hArr; ${esc(c.eventB)} (Δ${c.deltaSec}s)`).join('<br/>') : ((ia.invertiblePairs || []).slice(0, 3).map((p) => `${esc(p.eventA)} <-> ${esc(p.eventB)}`).join(' | ') || 'No overlapping intervals detected.')}</span>
         </div>
         <div>
-          <strong>Rule-Out Scope:</strong><br/>
+          <strong>Rule-Out Scope &amp; Stability:</strong><br/>
           <span class="mono-sm">Can rule out: ${esc((ia.canRuleOut || []).join(' '))}<br/>Cannot rule out: ${esc((ia.cannotRuleOut || []).join(' '))}</span>
         </div>`;
+
+      if (el.clockEngineTableWrap && Array.isArray(ia.intervals) && ia.intervals.length) {
+        el.clockEngineTableWrap.classList.remove('hidden');
+        el.clockEngineTableWrap.innerHTML = `<table class="data-table"><thead><tr><th>Raw Time</th><th>Device / System</th><th>Correction</th><th>Corrected Interval</th><th>Calibration &amp; Timing</th><th>Event</th></tr></thead><tbody>` +
+          ia.intervals.map((iv) => `
+            <tr>
+              <td class="mono">${esc(iv.rawTime || iv.time)}</td>
+              <td>${esc(iv.device || '—')}</td>
+              <td class="mono">${iv.correctionSeconds > 0 ? `+${iv.correctionSeconds}s` : `${iv.correctionSeconds || 0}s`}</td>
+              <td class="mono-strong">${esc(iv.windowLabel)}</td>
+              <td class="mono-sm">${esc(iv.calibrationStatus || '—')} (${esc(iv.measurementTiming || '—')})</td>
+              <td>${esc(iv.event)}</td>
+            </tr>`).join('') + `</tbody></table>`;
+      }
     }
 
     const rows = ce.timeline || [];
@@ -823,6 +900,27 @@
         <div style="margin-top:8px;">${citeChipsHtml(h.supportingEvidenceIds, h.supportingSpanIds)}</div>
       </div>`).join('');
 
+    const chains = (state.parsed?.identityChains && state.parsed.identityChains.length) ? state.parsed.identityChains : (lm.identityChains || []);
+    if (el.identityChainsHost) {
+      el.identityChainsHost.innerHTML = chains.length
+        ? chains.map((ch) => {
+          const sysCnt = ch.independentSystemCount || new Set((ch.links || []).map((l) => l.systemGroup).filter(Boolean)).size;
+          return `
+          <div class="chain-card">
+            <div class="chain-card-head">
+              <strong>${esc(ch.suspect)}</strong>
+              <span class="ep-tag ${ch.convergenceRating === 'CONVERGENT_STRONG' ? 'ep-fact' : (ch.convergenceRating === 'CONVERGENT_SUPPORTED' ? 'ep-inference' : 'ep-claim')}">${esc(ch.convergenceRating)} · ${sysCnt} distinct system(s)</span>
+            </div>
+            ${(ch.links || []).length ? (ch.links || []).map((lk) => `
+              <div class="chain-link-row">
+                <code>[${esc(lk.systemGroup)} · ${esc(lk.strength)}]</code> <strong>${esc(lk.chainType)}</strong>: ${esc(lk.summary || '')}
+                <div class="mono-sm">Weakness: ${esc(lk.weakness)} ${citeChipsHtml(lk.evidenceIds, lk.spanIds)}</div>
+              </div>`).join('') : '<div class="mono-sm">No convergent identity links documented.</div>'}
+          </div>`;
+        }).join('')
+        : '<div class="empty-note">No identity chains extracted.</div>';
+    }
+
     const pairs = lm.discriminatingPairs || [];
     el.discriminatingPairsHost.innerHTML = pairs.length
       ? `<div class="table-wrap"><table class="data-table"><thead><tr><th>Hypothesis Pair</th><th>Single Separating Evidence / Test</th><th>Expected Resolution</th></tr></thead><tbody>` +
@@ -872,6 +970,37 @@
     const v = s5.data;
     if (!v) return;
     el.dossierEmpty.classList.add('hidden'); el.dossierContent.classList.remove('hidden');
+
+    const subjectMode = s5.subjectType || (el.subjectTypeSelect ? el.subjectTypeSelect.value : 'fictional');
+    if (el.legalBoundaryBox) {
+      if (subjectMode === 'real_world' || v.legalBoundaryNotice) {
+        el.legalBoundaryBox.textContent = v.legalBoundaryNotice || 'NOT LEGAL ADVICE — Investigative evidence convergence analysis differs from judicial proof beyond a reasonable doubt.';
+        el.legalBoundaryBox.classList.remove('hidden');
+      } else {
+        el.legalBoundaryBox.classList.add('hidden');
+      }
+    }
+
+    const lad = s5.verdictLadder || {};
+    const activeRung = Number(v.verdictRung || lad.verdictRung || 1);
+    const canResolve = Boolean(v.canResolveWithCurrentEvidence ?? lad.canResolveWithCurrentEvidence);
+    const attrEnt = v.attributedEntity || lad.attributedEntity || 'None';
+    const rungNames = [
+      [1, '1 · No Supportable Conclusion'],
+      [2, '2 · Plausible Leads Only'],
+      [3, '3 · Supported Attribution'],
+      [4, '4 · Strongly Supported'],
+      [5, '5 · Established']
+    ];
+    if (el.verdictLadderBar) {
+      el.verdictLadderBar.innerHTML = rungNames.map(([n, lbl]) => `
+        <div class="ladder-rung ${activeRung === n ? `active ${n >= 3 ? 'rung-resolved' : ''}` : ''}">${esc(lbl)}</div>`
+      ).join('');
+    }
+    if (el.ladderMetaLine) {
+      el.ladderMetaLine.innerHTML = `<strong>Can resolve with current evidence:</strong> <code>${canResolve ? 'YES' : 'NO'}</code> · <strong>Attributed entity:</strong> <code>${esc(attrEnt)}</code> · <strong>Domain:</strong> <code>${esc(s5.domainAdapter?.label || state.parsed?.domainAdapter?.label || 'Generic')}</code><br/>${esc(v.rungJustification || lad.rungJustification || '')}`;
+    }
+
     el.verdictDisposition.textContent = v.classification;
     el.verdictFocus.textContent = v.primaryFocus || '';
     el.verdictHeadline.textContent = v.verdictHeadline;
@@ -879,17 +1008,26 @@
     el.solvabilityAnswerVal.textContent = v.solvabilityAnswer || 'Cannot be determined conclusively from the currently available records.';
     el.plainSummaryBox.textContent = v.plainLanguageSummary || v.executiveReport;
     el.counterTheoryBox.textContent = v.counterTheory || 'All observed correlations may reflect routine business timing, incomplete logging, or unverified third-party access.';
+    if (el.actVsIntentVal) el.actVsIntentVal.textContent = v.actVsIntentNote || lad.actVsIntentNote || '—';
+    if (el.causeVsMannerVal) el.causeVsMannerVal.textContent = v.causeVsMannerNote || lad.causeVsMannerNote || '—';
 
     const cal = s5.calibration || v;
     el.calStrength.textContent = cal.evidenceStrength || '—';
     el.calFit.textContent = cal.hypothesisFit || '—';
     el.calCompleteness.textContent = cal.evidenceCompleteness || '—';
     el.calAttribution.textContent = cal.attributionCertainty || '—';
+    if (el.calIntent) el.calIntent.textContent = cal.intentCertainty || lad.intentCertainty || '—';
     el.tickStrength.textContent = tickScale(cal.evidenceStrength);
     el.tickFit.textContent = tickScale(cal.hypothesisFit);
     el.tickCompleteness.textContent = tickScale(cal.evidenceCompleteness);
     el.tickAttribution.textContent = tickScale(cal.attributionCertainty);
+    if (el.tickIntent) el.tickIntent.textContent = tickScale(cal.intentCertainty || lad.intentCertainty);
     el.calibrationCriteriaNote.textContent = cal.calibrationCriteria || '';
+
+    // Refresh Suspect cards with Stage 5 positive elimination dispositions
+    if (state.dossier.extract?.suspectProfiles) {
+      renderSuspectCards(state.dossier.extract.suspectProfiles, s5.eliminations || state.parsed?.eliminations || [], v.suspectDispositions || []);
+    }
 
     const count = (v.structuredReport && v.structuredReport.length) || (v.classifiedClaims || []).length;
     setBinderCount('cnt-dossier', count);
@@ -926,6 +1064,7 @@
           stated: c.statedInSource,
           inferred: c.inferredByVeritas,
           missing: c.supportNote || '',
+          deps: c.dependencyClaimIds || [],
           autoRelabeled: c.autoRelabeled,
           evidenceIds: c.evidenceIds || [],
           spanIds: c.spanIds || []
@@ -962,7 +1101,7 @@
               </div>
             </div>
             ${it.missing ? `<div class="missing-reason">Limitation / Missing: ${esc(it.missing)}</div>` : ''}
-            <div style="margin-top:8px;">${citeChipsHtml(it.evidenceIds, it.spanIds)}</div>
+            <div style="margin-top:8px;">${citeChipsHtml(it.evidenceIds, it.spanIds)}${(Array.isArray(it.deps) && it.deps.length) ? `<span class="mono-sm" style="margin-left:8px;">depends on: ${esc(it.deps.join(', '))}</span>` : ''}</div>
             <div class="annotation-bar">
               <button type="button" class="btn btn-sm ann-btn ${ann?.status === 'Accepted' ? 'btn-active' : ''}" data-key="${esc(it.key)}" data-mark="Accepted">Accept</button>
               <button type="button" class="btn btn-sm ann-btn ${ann?.status === 'Disputed' ? 'btn-active' : ''}" data-key="${esc(it.key)}" data-mark="Disputed">Dispute</button>
@@ -1012,13 +1151,22 @@
 
     el.validationSummaryBody.innerHTML = `
       <tr><td>Gated validation status</td><td class="mono-strong">${esc(s5.validationStatus)}</td></tr>
-      <tr><td>Prompt version &amp; Subject guard</td><td class="mono">${esc(s5.promptVersion || 'v5.0-lowtemp')} · Subject mode: ${esc(s5.subjectType || 'fictional')}</td></tr>
+      <tr><td>Prompt version, Seed &amp; Domain</td><td class="mono">${esc(s5.promptVersion || 'v6.0-typed')} · Seed: ${esc(s5.seed || 42)} · Domain: ${esc(s5.domainAdapter?.label || 'Auto')} · Subject: ${esc(s5.subjectType || 'fictional')}</td></tr>
       <tr><td>Adversary model (Stage 4)</td><td class="mono">${esc(state.stageResults.audit?.model)} (distinct=${Boolean(state.stageResults.audit?.distinctAdversarialModel)})</td></tr>
-      <tr><td>Verdict &amp; Re-audit models (Stage 5)</td><td class="mono">${esc(s5.model)} / Re-audit: ${esc(s5.reAuditModel)} (Repair rounds: ${s5.repairRounds})</td></tr>
+      <tr><td>Verdict &amp; Re-audit models (Stage 5)</td><td class="mono">${esc(s5.model)} / Re-audit: ${esc(s5.reAuditModel)} (Repair rounds: ${s5.repairRounds} · Corrections: ${s5.correctionCount || 0})</td></tr>
       <tr><td>Pipeline usage telemetry</td><td class="mono">Est. tokens: ${totalToks.toLocaleString()} · Est. cost: ${'$' + totalCost.toFixed(5)} · Injections blocked: ${(state.parsed?.injectionWarnings || []).length}</td></tr>
       <tr><td>Audited artifact SHA-256</td><td class="mono">${esc(s5.auditedArtifactHash)}</td></tr>
       <tr><td>Shipped artifact SHA-256</td><td class="mono">${esc(s5.shippedArtifactHash)} (Match: ${Boolean(s5.hashMatched)})</td></tr>
     `;
+
+    if (el.redTeamCaseBox) {
+      if (au.redTeamAlternativeCase) {
+        el.redTeamCaseBox.innerHTML = `<strong>Red-Team Alternative Case (Stage 4 Adversary):</strong> ${esc(au.redTeamAlternativeCase)}`;
+        el.redTeamCaseBox.classList.remove('hidden');
+      } else {
+        el.redTeamCaseBox.classList.add('hidden');
+      }
+    }
 
     const flags = [];
     (s5.openAuditFlags || []).forEach((f) => flags.push({ kind: 'OPEN RE-AUDIT FLAG', text: f }));
@@ -1220,6 +1368,7 @@
     });
 
     el.caseSelect.addEventListener('change', (e) => selectCase(e.target.value));
+    if (el.domainAdapterSelect) el.domainAdapterSelect.addEventListener('change', runParsePreview);
     el.parsePreviewBtn.addEventListener('click', runParsePreview);
     el.runAnalysisBtn.addEventListener('click', runAnalysis);
     el.stopAnalysisBtn.addEventListener('click', () => { state.abortRequested = true; });

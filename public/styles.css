@@ -754,3 +754,57 @@ code, .mono, .mono-sm { font-family: var(--font-mono); font-variant-numeric: tab
   .report-entry, .suspect-record, .conflict-row, .hypo-block { break-inside: avoid; }
   @page { margin: 0.65in; }
 }
+
+
+/* === VERITAS v6.0 ENHANCEMENTS (Ladder, Controls, Identity Chains, Positive Elimination) === */
+.intake-controls-5 {
+  display: grid; grid-template-columns: 1fr 1fr 135px 115px 145px; gap: 8px; margin-bottom: 10px;
+}
+.intake-controls-5 input, .intake-controls-5 select { width: 100%; }
+@media (max-width: 960px) { .intake-controls-5 { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 600px) { .intake-controls-5 { grid-template-columns: 1fr; } }
+
+.ladder-rail {
+  display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; margin: 10px 0 6px;
+}
+@media (max-width: 820px) { .ladder-rail { grid-template-columns: 1fr; } }
+.ladder-rung {
+  border: 1px solid var(--rule-strong); background: var(--bg-well); padding: 6px 8px;
+  font-family: var(--font-mono); font-size: 10.5px; color: var(--ink-muted); line-height: 1.3;
+  opacity: 0.68; transition: all 0.15s ease;
+}
+.ladder-rung.active {
+  opacity: 1; color: var(--ink); font-weight: 600;
+  border-color: var(--accent); background: var(--accent-bg);
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+.ladder-rung.active.rung-resolved {
+  border-color: var(--status-fact); background: var(--status-fact-bg);
+  box-shadow: inset 0 2px 0 var(--status-fact);
+}
+
+.cal-strip-5 { grid-template-columns: repeat(5, minmax(0, 1fr)) !important; }
+@media (max-width: 900px) { .cal-strip-5 { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
+
+.legal-boundary-box {
+  border: 1px solid var(--status-inference); background: var(--status-inference-bg);
+  color: var(--ink); padding: 8px 12px; margin-bottom: 12px;
+  font-family: var(--font-mono); font-size: 11px; line-height: 1.45;
+}
+
+.chain-card {
+  border: 1px solid var(--rule-strong); background: var(--bg-paper); padding: 10px 12px; margin-bottom: 10px;
+}
+.chain-card-head {
+  display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px;
+}
+.chain-link-row {
+  border-top: 1px solid var(--rule); padding: 6px 0; font-size: 12px;
+}
+
+.elim-badge {
+  display: inline-block; padding: 2px 7px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; border: 1px solid currentColor;
+}
+.elim-badge.cleared { color: var(--status-fact); background: var(--status-fact-bg); }
+.elim-badge.active { color: var(--status-contradicted); background: var(--status-contradicted-bg); }
+.elim-badge.insufficient { color: var(--status-inference); background: var(--status-inference-bg); }

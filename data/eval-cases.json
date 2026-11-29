@@ -88,5 +88,185 @@
         "content": "E-01 — Cafeteria Register: No itemized customer names recorded; only cash totals.\nE-02 — Server Room Door: No electronic badge reader installed; no fingerprints recovered.\n\nWitness 1 — Night Receptionist, Ayesha Noor: \"I clearly saw Zafar Ali walk down the Server Room B corridor at 9:10 PM carrying a grey binder.\"\nWitness 2 — Mailroom Intern, Saad Tariq: \"I was having tea with Zafar Ali in the cafeteria continuously from 8:55 PM until 9:35 PM; he never left the table.\""
       }
     ]
+  },
+  {
+    "id": "case-201-rival-cofounder",
+    "title": "Case 201: The Rival Co-Founder",
+    "mode": "mystery",
+    "badge": "CASE-201",
+    "tagline": "A hardware prototype vanished after a public dispute. One rival has a fierce motive, while calibrated telemetry implicates his deputy.",
+    "expectedDisposition": "STRONGLY SUPPORTED",
+    "evidence": [
+      {
+        "title": "Incident Summary & Clock Calibration",
+        "type": "document",
+        "content": "On August 20, 2026, Prototype Core-7 was removed from Lab Vault 3. No injury occurred. All facility CCTV, biometric readers, and courier systems are NTP-synchronized and independently confirmed."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Evan Mercer | Co-Founder | Age: 44\nPotential motive: Public argument with CEO over patent royalties.\nStatement: \"I flew out of JFK at 6:00 PM.\"\n\nSuspect B — Lucas Vance | Senior Hardware Engineer | Age: 37\nStatement: \"I never entered Lab Vault 3 that evening.\""
+      },
+      {
+        "title": "Evidence Inventory (E-01 to E-04)",
+        "type": "digital_log",
+        "content": "E-01 — Airport Boarding & Airline Manifest: Independently confirmed gate scan and airport CCTV showing Evan Mercer boarding Flight UA-88 at 6:05 PM.\nE-02 — Biometric Vault Access Log: Independently confirmed entry at 7:40 PM using Lucas Vance's fingerprint template and badge.\nE-03 — Vault Corridor HD CCTV: Continuous intact recording showing Lucas Vance exiting Lab Vault 3 carrying Prototype Core-7 at 7:46 PM.\nE-04 — Courier Dispatch Receipt: Signed parcel receipt booked under Lucas Vance's verified employee ID at 7:55 PM."
+      },
+      {
+        "title": "Timeline (NTP-Synchronized)",
+        "type": "access_log",
+        "content": "6:05 PM | Airport CCTV: Evan Mercer boards Flight UA-88 (independently confirmed).\n7:40 PM | Biometric Vault Access: Lucas Vance enters Lab Vault 3 (independently confirmed).\n7:46 PM | HD CCTV: Lucas Vance exits Lab Vault 3 carrying Prototype Core-7 (independently confirmed).\n7:55 PM | Courier receipt booked under Lucas Vance (independently confirmed)."
+      }
+    ]
+  },
+  {
+    "id": "case-202-crosswalk-at-dusk",
+    "title": "Case 202: Crosswalk at Dusk",
+    "mode": "mystery",
+    "badge": "CASE-202",
+    "tagline": "Conflicting eyewitness color accounts in dim lighting are resolved by UTC-synced intersection dashcam and vehicle EDR data.",
+    "expectedDisposition": "STRONGLY SUPPORTED",
+    "evidence": [
+      {
+        "title": "Incident & Calibration Report",
+        "type": "document",
+        "content": "On September 12, 2026 at 7:48 PM, a hit-and-run occurred at 4th & Elm Crosswalk causing non-fatal injury. Dashcam and municipal intersection CCTV are NTP-synchronized within 1 second."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Nathan Hale | Coupe Owner | Age: 39\nStatement: \"My car remained parked in my garage all evening.\"\n\nSuspect B — Priya Mehta | Sedan Owner | Age: 34\nStatement: \"I was 6 km away on an active call.\""
+      },
+      {
+        "title": "Evidence Inventory (E-01 to E-04)",
+        "type": "digital_log",
+        "content": "E-01 — Intersection Dashcam Footage: NTP-synchronized HD capture showing vehicle plate NH-402 striking the bollard at 7:48 PM and overhead CCTV capturing Nathan Hale exiting to inspect bumper damage.\nE-02 — Vehicle EDR Black-Box Telemetry: Impact acceleration spike at 7:48 PM matching Nathan Hale's coupe chassis.\nE-03 — Carrier CDR Record: Carrier CDR Sector 4 confirms Priya Mehta on an active voice call 6 km away from 7:40 PM to 7:55 PM.\nE-04 — Eyewitness Accounts: Witness 1 — Pedestrian: \"The car looked dark blue or black in the streetlamp glare.\""
+      },
+      {
+        "title": "Timeline (NTP-Synchronized)",
+        "type": "access_log",
+        "content": "7:40 PM | Carrier CDR: Priya Mehta active call Sector 4, 6 km away (independently confirmed).\n7:48 PM | Dashcam & Vehicle EDR: Nathan Hale coupe impact at 4th & Elm (independently confirmed).\n7:55 PM | Carrier CDR: Priya Mehta call ends off-site (independently confirmed)."
+      }
+    ]
+  },
+  {
+    "id": "case-203-backdated-addendum",
+    "title": "Case 203: The Backdated Addendum",
+    "mode": "mystery",
+    "badge": "CASE-203",
+    "tagline": "A backdated contract addendum cites an account whose owner was on out-of-country medical leave, while creation metadata and CCTV converge.",
+    "expectedDisposition": "STRONGLY SUPPORTED",
+    "evidence": [
+      {
+        "title": "Document Forensics & Incident Summary",
+        "type": "document",
+        "content": "On October 3, 2026, a backdated vendor addendum bearing date May 4 was uploaded to Legal Archive WS-04. No injury occurred. All mail server, workstation, and CCTV clocks are UTC-synced within 1 second."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Victor Ross | Procurement Lead | Age: 46\nStatement: \"I never touched WS-04 on October 3.\"\n\nSuspect B — Elena Sato | Legal Counsel | Age: 38\nStatement: \"I was abroad on approved medical leave.\""
+      },
+      {
+        "title": "Evidence Inventory (E-01 to E-03)",
+        "type": "digital_log",
+        "content": "E-01 — PDF Creation Metadata & Mail Server SHA-256: Internal creation metadata proves the addendum was exported on October 3 at 8:14 PM and mail server SHA-256 rejects prior existence.\nE-02 — Overhead CCTV & Workstation Log: UTC-synced overhead CCTV shows Victor Ross typing at WS-04 under Elena Sato's saved session from 8:10 PM to 8:20 PM.\nE-03 — Leave & Travel Verification: Elena Sato verified on approved medical leave out of the country during October 1–10."
+      },
+      {
+        "title": "Timeline (UTC-Synced)",
+        "type": "access_log",
+        "content": "8:10 PM | Overhead CCTV: Victor Ross seated at WS-04 (independently confirmed).\n8:14 PM | Creation Metadata: Backdated PDF exported on WS-04 by Victor Ross session (independently confirmed).\n8:20 PM | Overhead CCTV: Victor Ross exits WS-04 workstation (independently confirmed)."
+      }
+    ]
+  },
+  {
+    "id": "case-204-boiler-room-collapse",
+    "title": "Case 204: The Boiler Room Collapse",
+    "mode": "mystery",
+    "badge": "CASE-204",
+    "tagline": "Pressure-valve rupture in Sub-Level Boiler Room. Manner of death remains undetermined while calibrated biometric and CCTV chains establish manual tampering.",
+    "expectedDisposition": "STRONGLY SUPPORTED",
+    "evidence": [
+      {
+        "title": "Scene & Preliminary Medical Findings",
+        "type": "document",
+        "content": "On October 19, 2026, Technician Paul Kim died after a high-pressure steam discharge in Boiler Room 2. Toxicology is pending and manner of death not determined. Biometric readers, valve PLC, and corridor CCTV are NTP-synchronized."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Dana Park | Plant Inspector | Age: 41\nStatement: \"I was 6 km off-site on an urgent call.\"\n\nSuspect B — Owen Reid | Shift Valve Operator | Age: 36\nStatement: \"I was never in Boiler Room 2 that night.\""
+      },
+      {
+        "title": "Evidence Inventory (E-01 to E-04)",
+        "type": "digital_log",
+        "content": "E-01 — Valve PLC & Engineering Inspection: Confirms safety lock requires a two-step manual override and an alarm bypass jumper was inserted prior to rupture.\nE-02 — Biometric Boiler Room Access: NTP-verified entry at 10:12 PM using Owen Reid's fingerprint and badge.\nE-03 — Corridor HD CCTV: Continuous intact recording showing Owen Reid entering Boiler Room 2 at 10:12 PM with a jumper tool and exiting at 10:17 PM.\nE-04 — Carrier CDR Record: Carrier CDR Sector 4 confirms Dana Park on active voice call 6 km away from 10:05 PM to 10:25 PM."
+      },
+      {
+        "title": "Timeline (NTP-Synchronized)",
+        "type": "access_log",
+        "content": "10:05 PM | Carrier CDR: Dana Park active off-site call Sector 4 (independently confirmed).\n10:12 PM | Biometric + HD CCTV: Owen Reid enters Boiler Room 2 (independently confirmed).\n10:17 PM | HD CCTV: Owen Reid exits Boiler Room 2 before rupture (independently confirmed)."
+      }
+    ]
+  },
+  {
+    "id": "case-205-bastion-jump-host",
+    "title": "Case 205: Bastion Jump Host Breach",
+    "mode": "mystery",
+    "badge": "CASE-205",
+    "tagline": "A shared administrative SSH key is inconclusive on its own, but independent FIDO2 hardware assertion and office CCTV converge.",
+    "expectedDisposition": "STRONGLY SUPPORTED",
+    "evidence": [
+      {
+        "title": "Incident & Clock Summary",
+        "type": "document",
+        "content": "On November 2, 2026, database snapshot DB-Prod was exfiltrated via Bastion Jump Host 1. No physical injury occurred. SSH bastion, FIDO2 identity provider, and floor CCTV are UTC-synced within 1 second."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Samir Patel | SRE Lead | Age: 35\nStatement: \"Anyone in Ops could have used the shared admin SSH key.\"\n\nSuspect B — Claire Wu | Database Engineer | Age: 32\nStatement: \"I was off-site on a verified phone call.\""
+      },
+      {
+        "title": "Evidence Inventory (E-01 to E-04)",
+        "type": "digital_log",
+        "content": "E-01 — Shared SSH Bastion Log: Records shared ops_deploy key session at 11:04 PM (shared key weakness: does not prove individual alone).\nE-02 — FIDO2 Hardware Token & Interactive Terminal Log: Cryptographic FIDO2 hardware token assertion serial #F2-991 issued strictly to Samir Patel authenticated the interactive terminal login at 11:03 PM.\nE-03 — Office Overhead CCTV: UTC-synced recording showing Samir Patel seated alone at Desk W-09 inserting USB hardware token at 11:03 PM and running export until 11:10 PM.\nE-04 — Carrier CDR Record: Carrier CDR Sector 4 places Claire Wu 6 km off-site from 10:55 PM to 11:20 PM."
+      },
+      {
+        "title": "Timeline (UTC-Synced)",
+        "type": "access_log",
+        "content": "10:55 PM | Carrier CDR: Claire Wu off-site call Sector 4 (independently confirmed).\n11:03 PM | FIDO2 & Overhead CCTV: Samir Patel inserts hardware token #F2-991 at Desk W-09 (independently confirmed).\n11:04 PM | SSH Bastion: Database export executed under ops_deploy (independently confirmed)."
+      }
+    ]
+  },
+  {
+    "id": "case-206-twin-keys-storage-c",
+    "title": "Case 206: Twin Keys in Storage C",
+    "mode": "mystery",
+    "badge": "CASE-206",
+    "tagline": "An archival coin box disappeared from Storage C. Two custodians share identical access and corridor camera clocks are uncalibrated.",
+    "expectedDisposition": "UNRESOLVED INVESTIGATION",
+    "evidence": [
+      {
+        "title": "Incident Summary",
+        "type": "document",
+        "content": "On November 8, 2026 between 6:00 PM and 7:00 PM, an archival coin box disappeared from Storage C. No injury occurred. The mechanical door had twin keys issued identically to two clerks, and server time synchronization status is under review."
+      },
+      {
+        "title": "Suspect Profiles & Statements (A–B)",
+        "type": "statement",
+        "content": "Suspect A — Arthur Gray | Archive Clerk | Age: 42\nStatement: \"I left at 6:00 PM.\"\n\nSuspect B — Nora Bell | Assistant Clerk | Age: 30\nStatement: \"I left at 6:05 PM.\""
+      },
+      {
+        "title": "Evidence Inventory (E-01 to E-02)",
+        "type": "digital_log",
+        "content": "E-01 — Twin Keys Ledger: Mechanical Storage C uses twin keys with no electronic reader; ownership at 6:30 PM not independently established.\nE-02 — Corridor Camera: Offline due to scheduled maintenance; no usable fingerprints recovered."
+      },
+      {
+        "title": "Timeline (Uncalibrated)",
+        "type": "access_log",
+        "content": "6:00 PM | Arthur Gray says he exited.\n6:05 PM | Nora Bell says she exited.\nNote: These times are not all independently corroborated. Investigators must assess source reliability."
+      }
+    ]
   }
 ]
