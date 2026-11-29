@@ -807,11 +807,15 @@
 
     const iaApparent = ce.timelineIntervalAnalysis?.apparentContradictionsResolved || [];
     const llmApparent = ce.apparentContradictions || [];
+    const appCombined = [
+      ...llmApparent.map((ac) => ({ title: ac.title, sub: ac.assumptionUsed, body: ac.resolutionExplanation })),
+      ...iaApparent.map((ac) => ({ title: 'Clock-Drift Ordering Resolution', sub: `${ac.rawConflict} | Assumption: ${ac.assumption}`, body: ac.resolution }))
+    ];
+    setBinderCount('cnt-contradictions', `${cs.length}/${appCombined.length}/${ts.length}`);
     if (el.apparentContradictionsHost) {
-      const appRows = llmApparent.length
-        ? llmApparent.map((ac) => `<div class="conflict-row"><strong>${esc(ac.title)}</strong><div class="mono-sm">Assumption: ${esc(ac.assumptionUsed)}</div><p class="prose-block" style="margin:4px 0 0;font-size:13px;">${esc(ac.resolutionExplanation)}</p></div>`)
-        : iaApparent.map((ac) => `<div class="conflict-row"><strong>Apparent Ordering Conflict Resolved</strong><div class="mono-sm">${esc(ac.rawConflict)}</div><div>${esc(ac.resolution)}</div><div class="mono-sm">Assumption: ${esc(ac.assumption)}</div></div>`);
-      el.apparentContradictionsHost.innerHTML = appRows.length ? appRows.join('') : '<div class="empty-note">No apparent contradictions requiring clock-drift assumption resolution.</div>';
+      el.apparentContradictionsHost.innerHTML = appCombined.length
+        ? appCombined.map((ac) => `<div class="conflict-row"><strong>${esc(ac.title)}</strong><div class="mono-sm">${esc(ac.sub)}</div><p class="prose-block" style="margin:4px 0 0;font-size:13px;">${esc(ac.body)}</p></div>`).join('')
+        : '<div class="empty-note">No apparent contradictions requiring clock-drift assumption resolution.</div>';
     }
   }
 

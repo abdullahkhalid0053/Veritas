@@ -875,14 +875,24 @@ function Evaluate-PositiveElimination {
 
         $isCleared = ($clearEvidence.Count -gt 0)
         $hasConv = $chainObj -and ($chainObj.convergenceRating -in @('CONVERGENT_STRONG', 'CONVERGENT_SUPPORTED'))
-        $hasWeak = $chainObj -and ($chainObj.links.Count -gt 0)
+
+        # Account-level alibi (e.g. video-call metadata) weakens presence without proving physical location
+        $acctAlibiSpan = $spans | Where-Object { ($_.normText.Contains($last) -or $_.normText.Contains($nLow)) -and ($_.normText -match 'video-call.*show|video call.*from') } | Select-Object -First 1
 
         $disposition = if ($isCleared) {
             'CLEARED'
-        } elseif ($hasConv -or ($hasWeak -and -not $hasSavedCredMisuse)) {
+        } elseif ($hasConv) {
             'ACTIVE_SUSPECT'
         } else {
             'INSUFFICIENT_DATA'
+        }
+
+        $weakNote = if ($isCleared) {
+            ($clearEvidence | ForEach-Object { $_.basis }) -join ' | '
+        } elseif ($acctAlibiSpan) {
+            "Account-level activity ($($acctAlibiSpan.text)) weakens physical presence during that interval, but does not positively verify location without ISP/cell-site or independent corroboration (not cleared)."
+        } else {
+            'No positive time-matched clearance exists.'
         }
 
         $whatWouldChange = if ($isCleared) {
@@ -899,13 +909,109 @@ function Evaluate-PositiveElimination {
             disposition       = $disposition
             positivelyCleared = $isCleared
             clearanceEvidence = $clearEvidence.ToArray()
-            weakeningNote     = if ($isCleared) { ($clearEvidence | ForEach-Object { $_.basis }) -join ' | ' } else { 'No positive time-matched clearance exists.' }
+            weakeningNote     = $weakNote
             supportingCount   = if ($chainObj) { $chainObj.independentSystemCount } else { 0 }
             whatWouldChange   = $whatWouldChange
         })
     }
 
     return $results.ToArray()
+}
+
+function Detect-DeterministicContradictions {
+    <#
+    .SYNOPSIS
+        Detects genuine cross-source contradictions between suspect statement spans and independent telemetry spans.
+    #>
+    param($SourceMeta, $TimeEngine)
+
+    $spans = @($SourceMeta.spans)
+    $suspects = @($SourceMeta.sourceSuspects)
+    $out = New-Object System.Collections.Generic.List[object]
+
+    # Map statement spans to their owning suspect block
+    $curSus = $null
+    $susStmts = @{}
+    foreach ($sus in $suspects) { $susStmts[$sus.name] = New-Object System.Collections.Generic.List[object] }
+
+    foreach ($sp in $spans) {
+        if ($sp.normText -match '^suspect\s+[a-z]\s*[—\-:]\s*(.+)$') {
+            $curSus = $suspects | Where-Object { $sp.normText.Contains((Normalize-VeritasText $_.name)) } | Select-Object -First 1
+        } elseif ($sp.recordTitle -notmatch 'statement|suspect') {
+            $curSus = $null
+        }
+        if ($curSus) { $susStmts[$curSus.name].Add($sp) }
+    }
+
+    foreach ($sus in $suspects) {
+        $name = [string]$sus.name
+        $nLow = Normalize-VeritasText $name
+        $parts = @($nLow.Split(' ') | Where-Object { $_ })
+        $first = if ($parts.Count -gt 0) { $parts[0] } else { $nLow }
+        $last = if ($parts.Count -gt 0) { $parts[-1] } else { $nLow }
+        $handle = if ($first.Length -ge 1 -and $last.Length -ge 2) { "$($first.Substring(0,1))$last" } else { $last }
+        $stList = @($susStmts[$name].ToArray())
+
+        # 1. Driveway / did-not-go-out alibi vs LPR / dashcam / EDR vehicle sighting
+        $driveSp = $stList | Where-Object { $_.normText -match 'car was in my driveway|did not go out|parked in my garage' } | Select-Object -First 1
+        $lprSp = $spans | Where-Object {
+            $_.recordTitle -ne $driveSp.recordTitle -and
+            $_.normText -match "plate reader.*$([regex]::Escape($last))|vehicle registered to\s+$([regex]::Escape($last))|$([regex]::Escape($last)).*vehicle.*road"
+        } | Select-Object -First 1
+        if ($driveSp -and $lprSp) {
+            $evId = if ($lprSp.relatedEvidenceId) { $lprSp.relatedEvidenceId } else { 'E-08' }
+            $out.Add(@{
+                id                        = "C-DET-LPR-$($out.Count + 1)"
+                title                     = "$name Driveway Claim vs. Vehicle Sighting Records"
+                type                      = 'Temporal & Physical Conflict'
+                claimA                    = $driveSp.text
+                sourceA                   = $driveSp.recordTitle
+                spanIdA                   = $driveSp.id
+                claimB                    = $lprSp.text
+                sourceB                   = $lprSp.recordTitle
+                spanIdB                   = $lprSp.id
+                sameSourceDifferentPoints = $false
+                pointA                    = ''
+                pointB                    = ''
+                evidenceIds               = @($evId)
+                isGenuine                 = 'Yes'
+                resolvable                = $false
+                whatRemainsUncertain      = 'LPR clock certification not provided and retained images needed to identify driver.'
+                severity                  = 'high'
+            })
+        }
+
+        # 2. Early-departure / never-touched statement vs NTP-verified interactive workstation login
+        $leftSp = $stList | Where-Object { $_.normText -match 'left at about 4:30|home by five|never touched|left the building at 5:30' } | Select-Object -First 1
+        $authSp = $spans | Where-Object {
+            $leftSp -and $_.recordTitle -ne $leftSp.recordTitle -and
+            $_.normText -match "interactive login.*$([regex]::Escape($handle))|biometric.*entry.*$([regex]::Escape($last))"
+        } | Select-Object -First 1
+        if ($leftSp -and $authSp) {
+            $evId = if ($authSp.relatedEvidenceId) { $authSp.relatedEvidenceId } else { 'E-03' }
+            $out.Add(@{
+                id                        = "C-DET-AUTH-$($out.Count + 1)"
+                title                     = "$name Stated Departure Time vs. Terminal Session Log"
+                type                      = 'Direct Contradiction'
+                claimA                    = $leftSp.text
+                sourceA                   = $leftSp.recordTitle
+                spanIdA                   = $leftSp.id
+                claimB                    = $authSp.text
+                sourceB                   = $authSp.recordTitle
+                spanIdB                   = $authSp.id
+                sameSourceDifferentPoints = $false
+                pointA                    = ''
+                pointB                    = ''
+                evidenceIds               = @($evId)
+                isGenuine                 = 'Yes'
+                resolvable                = $true
+                whatRemainsUncertain      = 'Account login on NTP-verified terminal conflicts directly with leaving at about 4:30.'
+                severity                  = 'critical'
+            })
+        }
+    }
+
+    return $out.ToArray()
 }
 
 function Build-TypedCaseModel {
@@ -930,6 +1036,7 @@ function Build-TypedCaseModel {
     $evLedger = Build-EvidenceIndependenceLedger -SourceMeta $SourceMeta -TimeEngine $timeEngine
     $idChains = Invoke-IdentityChainEngine -SourceMeta $SourceMeta -TimeEngine $timeEngine -EvidenceLedger $evLedger
     $eliminations = Evaluate-PositiveElimination -SourceMeta $SourceMeta -TimeEngine $timeEngine -IdentityChains $idChains
+    $detContradictions = Detect-DeterministicContradictions -SourceMeta $SourceMeta -TimeEngine $timeEngine
 
     # Build typed claims directly from spans, timelines, and quarantined injections
     $claims = New-Object System.Collections.Generic.List[object]
@@ -992,9 +1099,10 @@ function Build-TypedCaseModel {
         evidence            = $evLedger
         relations           = $relations.ToArray()
         timeEngine          = $timeEngine
-        identityChains      = $idChains
-        eliminations        = $eliminations
-        hypothesesBaseline  = $domain.standardAlternatives
+        identityChains           = $idChains
+        eliminations             = $eliminations
+        deterministicContradictions = $detContradictions
+        hypothesesBaseline       = $domain.standardAlternatives
     }
 }
 

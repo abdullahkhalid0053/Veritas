@@ -232,6 +232,8 @@ foreach ($spec in $benchmarkSpecs) {
 # Verify Case 117 positive clearances and Act/Intent & Cause/Manner separation
 $adj117 = Invoke-DeterministicCaseAdjudicator -CaseObject $case117 -RequestedDomain 'auto'
 Assert-Test ($adj117.cleared -contains 'Sabine Okafor' -and $adj117.cleared -contains 'Marcus Dellow' -and $adj117.cleared -contains 'Priya Nand') "CASE-117 positively cleared Okafor, Dellow, and Nand with independent records"
+Assert-Test (@($adj117.activeSuspects).Count -eq 1 -and $adj117.activeSuspects[0] -eq 'Henrik Lund') "CASE-117 narrows sole ACTIVE_SUSPECT to Henrik Lund (Tobias Wren stays INSUFFICIENT_DATA)"
+Assert-Test (@($adj117.typedModel.deterministicContradictions).Count -ge 2) "CASE-117 detected $($adj117.typedModel.deterministicContradictions.Count) deterministic strict cross-source contradictions"
 Assert-Test (-not $adj117.verdict.mannerEstablished -and $adj117.verdict.intentCertainty -eq 'Circumstantial Only' -and $adj117.verdict.canResolveWithCurrentEvidence) "CASE-117 keeps Manner undetermined and Intent circumstantial while solving Act via convergent chains"
 Assert-Test (@($adj117.typedModel.timeEngine.apparentContradictionsResolved).Count -ge 1 -and @($adj117.typedModel.timeEngine.crossSourceConvergences).Count -ge 2) "CASE-117 Clock Engine resolved apparent badge/gate contradiction and found cross-system convergences"
 

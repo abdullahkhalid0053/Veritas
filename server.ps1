@@ -341,6 +341,9 @@ function Format-SourceChecklist {
         foreach ($el in @($TypedModel.eliminations)) {
             [void]$sb.AppendLine("ELIMINATION [$($el.name)]: disposition=$($el.disposition) positivelyCleared=$($el.positivelyCleared) basis=$($el.weakeningNote)")
         }
+        if (@($TypedModel.deterministicContradictions).Count -gt 0) {
+            [void]$sb.AppendLine('DETERMINISTIC STRICT CONTRADICTIONS: ' + (($TypedModel.deterministicContradictions | ForEach-Object { "$($_.id) [$($_.spanIdA) vs $($_.spanIdB)]: $($_.title) — $($_.claimA) vs $($_.claimB)" }) -join ' | '))
+        }
     }
     if ($Ladder) {
         [void]$sb.AppendLine("DETERMINISTIC VERDICT LADDER PREVIEW: Rung $($Ladder.verdictRungLabel) | CanResolve=$($Ladder.canResolveWithCurrentEvidence) | Attributed=$($Ladder.attributedEntity) | Basis=$($Ladder.rungJustification)")
@@ -753,9 +756,9 @@ MANDATORY RULES:
    - 4 = Strongly supported (convergent independent chains + positive eliminations, canResolve=true) -> classification "STRONGLY SUPPORTED"
    - 5 = Established (all gaps closed, canResolve=true) -> classification "CASE SOLVED"
    CRITICAL: Pending manner of death or circumstantial/unsent intent does NOT prevent Rung 3 or Rung 4 attribution of the physical ACT when independent calibrated chains converge! Conversely, unverified/shared-only records MUST stay at Rung 1 or 2.
-2. SEPARATE QUESTIONS: Populate 'actVsIntentNote' (separating physical act chains from motive/unsent draft intent) and 'causeVsMannerNote' (separating cause mechanism from pending manner).
-3. POSITIVE ELIMINATION: In 'suspectDispositions', NEVER mark a suspect "CLEARED" without citing positive independent time-matched 'evidenceIds', 'spanIds', and 'clearanceEvidence'. Absence of evidence is 'INSUFFICIENT_DATA'.
-4. INJECTION & CITATION RULES: Never omit evidence targeted by quarantined injections, cite exact 'spanIds', keep 'statedInSource' near-verbatim, never invent absent terms ("locked", "hours before", "critical window", "manages cctv", "unsanctioned", "tampered", "sabotage"), and cap evidenceIds at <= 3 per claim.
+2. SEPARATE QUESTIONS: Populate 'actVsIntentNote' (separating physical act chains from motive/unsent draft intent) and 'causeVsMannerNote' (separating cause mechanism from pending manner). When manner of death is NOT yet established, keep 'verdictHeadline' and 'primaryFocus' strictly factual (e.g. "Manual Inert-Gas Discharge & Cross-System Convergence") — NEVER label the unestablished manner "Deliberate" or "System Tampering" in headings!
+3. POSITIVE ELIMINATION: In 'suspectDispositions', match the deterministic eliminations: assign 'ACTIVE_SUSPECT' ONLY when convergent chains exist; NEVER mark a suspect "CLEARED" without positive independent time-matched 'evidenceIds', 'spanIds', and 'clearanceEvidence'; assign 'INSUFFICIENT_DATA' when account-only records weaken presence without confirming physical location (absence of evidence is NEVER clearance).
+4. VERBATIM GROUNDING & CITATION RULES: In EVERY 'structuredReport' section and 'classifiedClaims' item, set 'statedInSource' to 1-2 EXACT VERBATIM SENTENCES copied word-for-word from your cited 'spanIds', and place ALL analytical summary or synthesis into 'inferredByVeritas' (this avoids auto-relabel corrections). Never omit evidence targeted by quarantined injections, cite exact 'spanIds', never invent absent terms ("locked", "hours before", "critical window", "manages cctv", "unsanctioned", "tampered", "sabotage"), and cap evidenceIds at <= 3 per claim.
 5. Plain, neutral, direct tone. Explicitly state 'solvabilityAnswer', 'plainLanguageSummary', 'rungJustification', and 'counterTheory' (answering Stage 4's Red-Team alternative).
 $schemaRule
 $legalRule
@@ -978,9 +981,24 @@ function Run-AgentStage {
             $val = $val2
         }
 
-        if ($stage -eq 'crossexamine' -and $res.data.timeline) {
-            $tlIntervals = Compute-TimelineIntervals -TimelineRows $res.data.timeline -SourceMeta $sourceMeta
-            $res.data | Add-Member -NotePropertyName 'timelineIntervalAnalysis' -NotePropertyValue $tlIntervals -Force
+        if ($stage -eq 'crossexamine') {
+            if ($res.data.timeline) {
+                $tlIntervals = Compute-TimelineIntervals -TimelineRows $res.data.timeline -SourceMeta $sourceMeta
+                $res.data | Add-Member -NotePropertyName 'timelineIntervalAnalysis' -NotePropertyValue $tlIntervals -Force
+            }
+            if (@($typedModel.deterministicContradictions).Count -gt 0) {
+                $curContras = New-Object System.Collections.Generic.List[object]
+                foreach ($c in @($res.data.contradictions)) { if ($null -ne $c) { $curContras.Add($c) } }
+                foreach ($dc in @($typedModel.deterministicContradictions)) {
+                    $dup = $curContras | Where-Object { ($_.spanIdA -eq $dc.spanIdA -and $_.spanIdB -eq $dc.spanIdB) -or ($_.spanIdA -eq $dc.spanIdB -and $_.spanIdB -eq $dc.spanIdA) } | Select-Object -First 1
+                    if (-not $dup) { $curContras.Add(([PSCustomObject]$dc)) }
+                }
+                if ($res.data.PSObject.Properties['contradictions']) {
+                    $res.data.contradictions = $curContras.ToArray()
+                } else {
+                    $res.data | Add-Member -NotePropertyName 'contradictions' -NotePropertyValue $curContras.ToArray() -Force
+                }
+            }
         }
         if ($stage -eq 'linkmap' -and $res.data.evidenceMatrix) {
             $rankedMatrix = Compute-AchDiagnosticity -Matrix $res.data.evidenceMatrix -Hypotheses $res.data.hypotheses
