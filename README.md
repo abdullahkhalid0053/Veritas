@@ -1,56 +1,72 @@
 # Veritas
 
-I built Veritas for the **Antigravity Agent Buildathon (The Great Detective)** after noticing how easily normal AI models make things up when analyzing messy case files. Give a regular chatbot a bunch of logs and witness statements, and it tends to invent details that weren't in the text, treat someone having a motive as proof they did it, and slap a random "90% confident" badge on a guess.
+Veritas is a multi-stage forensic and fraud document analysis application implemented in Windows PowerShell (`System.Net.HttpListener`) and vanilla HTML/CSS/JavaScript using Google Gemini models. It separates source text extraction from analytical inference, enforces deterministic validation checks between model calls, and verifies final outputs against a SHA-256 hash before marking a dossier as validated.
 
-Veritas tries to stop that from happening by checking every claim with plain code instead of trusting one big prompt.
+## Architecture
 
-## What it does
+Submitted records (`.txt`, `.md`, `.log`, `.json`, `.csv`, `.eml`, `.docx`, `.pdf`) are indexed deterministically into numbered spans (`SP-001`..), entity records (`ENT-001`..), evidence inventories, and timeline rows prior to LLM inference.
 
-When you load a case (`.txt`, `.md`, `.docx`, `.pdf`, `.eml`, `.csv`, `.json`), Veritas splits the text into numbered spans (`SP-001`, `SP-002`, ...) and pulls out evidence IDs, people, and timestamps before any AI model touches it.
+| Stage | Role | Default Model | Output & Enforcement |
+|---|---|---|---|
+| `1. extract` | Extractor | `gemini-flash-lite-latest` | Preserved source IDs (`E-01`..), 4-axis ledger quality rubric, 5-part suspect depth, 8-field witness reliability, and recovered document authenticity. |
+| `2. crossexamine` | Cross-Examiner | `gemini-flash-lite-latest` | Chronology coverage, deterministic timeline interval drift analysis, strict cross-source contradictions, and non-contradictory role/statement tensions. |
+| `3. linkmap` | Mechanism & ACH Analyst | `gemini-flash-lite-latest` | Mechanism-framed competing hypotheses, ACH diagnosticity matrix, pairwise discriminating-evidence tests, and access conflict register. |
+| `4. audit` | Independent Adversary | `gemini-3-flash-preview` | Challenges Stages 1–3 for upgraded wording, unsupported ordering, bias, and ungrounded claims; filters claims into `survivedClaims` and `blockedClaims`. |
+| `5. verdict` | Verdict Writer & Re-Audit | `gemini-3-flash-preview` | Synthesizes survived claims with up to 3 repair rounds and a SHA-256 hash-locked post-draft re-audit (`VALIDATED` only when zero flags remain). |
 
-From there it runs a 5-step pipeline using Google Gemini:
+## Validation & Safeguards
 
-1. **Extractor (`gemini-flash-lite-latest`):** Reads the records and catalogs evidence items, chain-of-custody gaps, suspect notes, witness limits, and recovered documents. Every item has to point back to exact span IDs.
-2. **Cross-Examiner:** Checks the timeline and looks for real contradictions across different sources, separating actual conflicting facts from general tensions or missing info. It also runs an interval check for unverified server clocks so events that could flip order under clock drift stay marked as provisional.
-3. **Hypothesis & Matrix Analyst:** Maps competing explanations by mechanism (not by picking a favorite suspect) and scores evidence in an Analysis of Competing Hypotheses matrix so you can see which items actually separate one theory from another.
-4. **Adversary (`gemini-3-flash-preview`):** Uses a stronger model to pick apart the draft from the first three stages and block overstated wording or unsupported jumps.
-5. **Verdict Writer & Re-Audit:** Only sees what survived the adversary. It writes the final report alongside a plain-language summary and a counter-theory explaining why the leading idea could still be wrong, then runs up to 3 repair passes if the validators catch anything. The final JSON is SHA-256 hashed before and after re-auditing so `VALIDATED` only shows up when zero flags remain.
+- **Span Grounding & Auto-Relabeling:** `Stated in source` fields are checked against cited `spanIds` via token overlap; non-verbatim text is automatically relabeled as `Inferred`.
+- **Absent-Term & Upgrade Guards:** Rejects ungrounded terms absent from source records (such as `locked`, `hours before`, `estimated critical window`, `manages cctv`, `unsanctioned`, or `tampered`) and blocks unsupported invented hypotheses (`external breach`, `suicide note`).
+- **Rule Enforcement in Code:** Prohibits suspect names in hypothesis titles, caps citation counts to prevent ID padding, restricts unsupported `Confirmed` timestamps under clock-sync caveats, and requires a natural or accidental hypothesis when cause of death is undetermined.
+- **Prompt-Injection Isolation:** Wraps submitted records inside `<UNTRUSTED_CASE_DATA>` tags, scans witness statements and metadata for instruction-hijack strings, and rejects verdicts inconsistent with flagged records.
+- **Defamation Guard & Verdict Calibration:** Computes `Evidence Strength`, `Hypothesis Fit`, `Evidence Completeness`, and `Attribution Certainty` from the evidence ledger (`CASE SOLVED`, `SUPPORTED — UNPROVEN`, or `UNRESOLVED INVESTIGATION`). `Real-World` subject mode blocks uncorroborated culprit attribution.
 
-## Built-in safeguards
+## Repository Structure
 
-- Keeps `"Stated in source"` separate from `"Inferred"` and automatically flips non-verbatim quotes to inferred.
-- Blocks common hallucinated words unless they actually appear in the case text (like turning a closed door into "locked", or adding "tampered" and "critical window").
-- Requires a natural or accidental hypothesis whenever cause of death hasn't been established.
-- Wraps case text as untrusted data so prompt-injection lines hidden inside witness quotes can't hijack the verdict.
-- Includes a Real-World Subject Guard toggle to stop unverified accusations against real people.
+```text
+veritas/
+├── server.ps1              # HTTP server, Gemini API orchestration, and repair/re-audit loop
+├── validators.ps1          # Span extractor, entity registry, interval engine, and deterministic validators
+├── start-veritas.bat       # Windows launcher
+├── .env.example            # Environment variable template
+├── DESIGN.md               # UI tokens and layout architecture
+├── data/
+│   ├── cases.json          # Built-in forensic and fraud reference cases
+│   └── eval-cases.json     # Benchmark and trap evaluation cases
+├── eval/
+│   └── run-eval.ps1        # Offline unit/mutation checks and live regression suite
+└── public/
+    ├── index.html          # Tabbed workbench markup
+    ├── styles.css          # Dark automotive cockpit & daylight cluster themes
+    ├── app.js              # Client state, parse preview, and source traceability panel
+    └── assets/             # Background image asset
+```
 
-## Running it locally
+## Setup & Execution
 
-No Node.js or Python dependencies are needed. Everything runs on Windows PowerShell (`HttpListener`) and vanilla HTML/CSS/JS.
+Requirements: Windows PowerShell 5.1+ and a Google Gemini API key. No Node.js or Python installation is required.
 
-1. Copy `.env.example` to `.env` and put in your Gemini key:
+1. Create a local `.env` file from `.env.example` (`.env` is excluded by `.gitignore`):
    ```env
    GEMINI_API_KEY=your-gemini-api-key-here
    GCP_PROJECT_ID=your-gcp-project-id
    ```
-   (`.env` is in `.gitignore`, so it won't be pushed.)
-2. Double-click `start-veritas.bat`, or start it from PowerShell:
+2. Start the server via `start-veritas.bat` or PowerShell:
    ```powershell
    powershell -NoProfile -ExecutionPolicy Bypass -File .\server.ps1 -Port 8765 -OpenBrowser
    ```
-3. Visit `http://localhost:8765`.
+3. Open `http://localhost:8765/`.
 
-The UI uses a dark automotive cockpit layout with a BMW M4 background image (`public/assets/bmw-m4-bg.jpg`), plus a daylight toggle in the top bar.
+## Evaluation & Testing
 
-## Tests
-
-You can run the 30 offline unit, mutation, prompt-injection, and validator checks anytime without spending API credits:
+Run the 30 offline unit, mutation, prompt-injection, and validator checks without making API calls:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\eval\run-eval.ps1 -UnitOnly
 ```
 
-To run the full live regression check against Case File 082:
+Run the full live regression and calibration suite:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\eval\run-eval.ps1
