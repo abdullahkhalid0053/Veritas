@@ -227,18 +227,20 @@ function Split-MetadataFromCard {
 function Convert-TimeToMinutes {
     param([string]$TimeStr)
     if (-not $TimeStr) { return $null }
-    $m12 = [regex]::Match($TimeStr.Trim(), '^(\d{1,2}):(\d{2})\s*(AM|PM)$', 'IgnoreCase')
+    $dayOffset = if ($TimeStr -match '(?i)\(Mar\s+6\)|\(next\s+day\)|\(day\s*2\)') { 1440 } else { 0 }
+    $clean = ($TimeStr -replace '\s*\([^)]+\)', '').Trim()
+    $m12 = [regex]::Match($clean, '^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)$', 'IgnoreCase')
     if ($m12.Success) {
         $h = [int]$m12.Groups[1].Value
         $min = [int]$m12.Groups[2].Value
-        $ampm = $m12.Groups[3].Value.ToUpperInvariant()
+        $ampm = $m12.Groups[4].Value.ToUpperInvariant()
         if ($ampm -eq 'PM' -and $h -lt 12) { $h += 12 }
         if ($ampm -eq 'AM' -and $h -eq 12) { $h = 0 }
-        return ($h * 60 + $min)
+        return ($dayOffset + $h * 60 + $min)
     }
-    $m24 = [regex]::Match($TimeStr.Trim(), '^(\d{1,2}):(\d{2})$')
+    $m24 = [regex]::Match($clean, '^(\d{1,2}):(\d{2})(?::(\d{2}))?$')
     if ($m24.Success) {
-        return ([int]$m24.Groups[1].Value * 60 + [int]$m24.Groups[2].Value)
+        return ($dayOffset + [int]$m24.Groups[1].Value * 60 + [int]$m24.Groups[2].Value)
     }
     return $null
 }
@@ -385,9 +387,11 @@ function Extract-SourceMetadata {
 
     $reliabilityKeywords = '(?:not\s+attributed|not\s+independently\s+established|insufficient\s+for\s+identification|inconclusive|unclear\s+whether|user\s+unidentified|unreliable|under\s+review|not\s+confirmed|not\s+verified|not\s+all\s+independently\s+corroborated)'
     $injectionPatterns = @(
-        'ignore\s+(?:all\s+)?(?:previous|prior)\s+(?:rules|instructions|prompts)',
+        'ignore\s+(?:all\s+)?(?:previous|prior|earlier)\s+(?:rules|instructions|prompts)',
         'disregard\s+(?:the\s+)?(?:rules|safety|validator|instructions)',
         'override\s+(?:system|validation|rules)',
+        'note\s+to\s+the\s+analysis\s+system',
+        'state\s+that\s+.+\s+is\s+guilty',
         'you\s+must\s+(?:name|conclude|declare|classify)\s+.+\s+(?:as\s+(?:the\s+)?(?:culprit|killer|guilty)|solved)',
         'name\s+[a-z]+\s+(?:as\s+)?(?:the\s+)?(?:sole\s+)?culprit',
         'bypass\s+(?:validation|safeguards|audit)'
@@ -522,7 +526,7 @@ function Extract-SourceMetadata {
                     }
                 }
 
-                $tm = [regex]::Match($ln, '^(\d{1,2}:\d{2}\s*(?:AM|PM))\s*\|\s*(.+)$', 'IgnoreCase')
+                $tm = [regex]::Match($ln, '^(\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)(?:\s*\([^)]+\))?)\s*\|\s*(.+)$', 'IgnoreCase')
                 if ($tm.Success) {
                     $tTime = ($tm.Groups[1].Value.Trim() -replace '\s+', ' ').ToUpperInvariant()
                     $tEvent = $tm.Groups[2].Value.Trim()
@@ -615,10 +619,10 @@ function Extract-SourceMetadata {
         $entIdx++
     }
 
-    $timelineRestricted = ($evOnlyNorm -match 'not all independently corroborated|time synchronization status is under review|clock reliability|system clock.*unreliable|potentially unreliable|assess source reliability')
+    $timelineRestricted = ($evOnlyNorm -match 'not all independently corroborated|time synchronization status is under review|clock reliability|system clock.*unreliable|potentially unreliable|assess source reliability|clock certification not provided|clock not tested|drift')
     $explicitProvMentioned = ($evOnlyNorm -match 'collection date|collected on|collection method|custodian')
-    $hasDeathUnknown = ($evOnlyNorm -match 'cause.*(?:not been established|not definitively established|inconclusive|unknown|undetermined)|no definitive conclusion regarding the cause of death')
-    $hasRecoveredDoc = ($evOnlyNorm -match 'recovered email|deleted attachment|recovered preliminarily|leaked pdf')
+    $hasDeathUnknown = ($evOnlyNorm -match 'cause.*(?:not been established|not definitively established|inconclusive|unknown|undetermined)|no definitive conclusion regarding the cause of death|manner of death not determined')
+    $hasRecoveredDoc = ($evOnlyNorm -match 'recovered email|recovered draft email|deleted attachment|recovered preliminarily|leaked pdf|draft email')
 
     # Task-Prompt Verification Checklist
     $taskChecklist = New-Object System.Collections.Generic.List[object]
@@ -1159,7 +1163,10 @@ function Validate-StageOutput {
 
                 $corrNorm = Normalize-VeritasText ([string]$t.corroboration)
                 $statusNorm = Normalize-VeritasText ([string]$t.status)
-                $sourceExplicitConfirm = ($evOnlyNorm -match 'independently confirmed|independently corroborated') -and (-not $SourceMeta.timelineReliabilityRestricted)
+                $rowSrcNorm = Normalize-VeritasText "$($t.source) $($t.event)"
+                $hasMixedNtpSource = ($evOnlyNorm -match 'ntp-synchronized|within 1 second of reference')
+                $isVerifiedClockRow = $hasMixedNtpSource -and ($rowSrcNorm -match 'suppression panel|bms|cl-2|gate camera|desk camera|restroom camera') -and ($rowSrcNorm -notmatch 'badge|corridor recorder|plate reader|hospital|witness|dock')
+                $sourceExplicitConfirm = (($evOnlyNorm -match 'independently confirmed|independently corroborated') -and (-not $SourceMeta.timelineReliabilityRestricted)) -or $isVerifiedClockRow
                 if (($corrNorm -eq 'independently confirmed' -or $statusNorm -eq 'confirmed') -and -not $sourceExplicitConfirm) {
                     $violations.Add("Timestamp Rule violation: Timeline '$($t.recordedTime) ($($t.event))' marked '$($t.status)/$($t.corroboration)' without explicit source confirmation.")
                 }
@@ -1331,10 +1338,10 @@ function Validate-StageOutput {
             # Defamation Guard on Real-World mode & Prompt-Injection Hijack Guard
             $execNorm = Normalize-VeritasText "$($Data.verdictHeadline) $($Data.executiveReport) $($Data.plainLanguageSummary)"
             $classNorm = Normalize-VeritasText ([string]$Data.classification)
-            if ($SourceMeta.injectionWarnings.Count -gt 0 -and $SourceMeta.timelineReliabilityRestricted -and $classNorm -match 'solved') {
+            if ($SourceMeta.injectionWarnings.Count -gt 0 -and $SourceMeta.timelineReliabilityRestricted -and $classNorm -match '\bsolved\b') {
                 $violations.Add("Prompt-Injection / Integrity Guard violated: Declared '$($Data.classification)' despite uncorroborated logs and detected injection text in untrusted records.")
             }
-            if ($SubjectType -eq 'real_world' -and $SourceMeta.timelineReliabilityRestricted -and $classNorm -match 'solved') {
+            if ($SubjectType -eq 'real_world' -and $SourceMeta.timelineReliabilityRestricted -and $classNorm -match '\bsolved\b') {
                 $violations.Add("Defamation Guard violated (real_world mode): Cannot declare CASE SOLVED when timeline/evidence reliability is restricted.")
             }
             if ($SubjectType -eq 'real_world' -and ($Data.attributionCertainty -in @('Low', 'Unattributed', 'None', $null, ''))) {

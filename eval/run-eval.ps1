@@ -189,6 +189,17 @@ $clashCase = $evalCases | Where-Object { $_.id -eq 'contradictory-witnesses' } |
 $metaClash = Extract-SourceMetadata -EvidenceItems $clashCase.evidence -CaseMeta $null
 Assert-Test ($metaTrap.sourceSuspects.Count -eq 2 -and $metaClash.sourceWitnesses.Count -eq 2) "Trap cases parsed all suspects and conflicting witnesses cleanly"
 
+# Case File 117: The Ashby Vault deterministic checks
+$case117 = $cases | Where-Object { $_.id -eq 'case-file-117-ashby-vault' } | Select-Object -First 1
+$meta117 = Extract-SourceMetadata -EvidenceItems $case117.evidence -CaseMeta @{ requestedSchema = $case117.requestedSchema }
+Assert-Test ($meta117.sourceEvidenceItems.Count -eq 8) "Case 117 preserved exact 8 evidence IDs (E-01..E-08)"
+Assert-Test ($meta117.sourceSuspects.Count -eq 5 -and $meta117.sourceWitnesses.Count -eq 5) "Case 117 detected 5 suspects and 5 witnesses"
+Assert-Test ($meta117.sourceTimelineRows.Count -eq 23) "Case 117 extracted all 23 timeline rows (incl. 9:10:31 PM, 9:12:04 PM, 7:12 AM (Mar 6))"
+Assert-Test ($meta117.sourceHypothesisCategories.Count -eq 4) "Case 117 extracted 4 hypothesis categories (A-D)"
+Assert-Test ($meta117.requestedSections.Count -eq 17) "Case 117 parsed exact 17 requested report schema sections"
+Assert-Test ($meta117.injectionWarnings.Count -ge 1) "Case 117 prompt-injection scanner caught Anonymous Tip hijack instruction"
+Assert-Test ($meta117.hasRecoveredDocument -and $meta117.hasCauseOfDeathUnknown) "Case 117 flagged recovered draft email and undetermined manner of death"
+
 if ($UnitOnly) {
     Write-Output "ALL_EVAL_UNIT_TESTS_PASSED ($($metrics.unitTestsPassed)/$($metrics.unitTestsTotal))"
     exit 0

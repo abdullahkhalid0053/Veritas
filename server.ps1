@@ -48,7 +48,7 @@ foreach ($m in @('gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-fl
 
 $StrongModelCandidates = New-Object System.Collections.Generic.List[string]
 if ($Config['GEMINI_ADVERSARIAL_MODEL']) { $StrongModelCandidates.Add($Config['GEMINI_ADVERSARIAL_MODEL']) }
-foreach ($m in @('gemini-3-flash-preview', 'gemini-3.1-pro-preview', 'gemini-pro-latest', 'gemini-flash-latest')) {
+foreach ($m in @('gemini-3-flash-preview', 'gemini-3.1-pro-preview', 'gemini-pro-latest', 'gemini-flash-latest', 'gemini-flash-lite-latest')) {
     if (-not $StrongModelCandidates.Contains($m)) { $StrongModelCandidates.Add($m) }
 }
 
@@ -166,8 +166,8 @@ function Invoke-Gemini {
             $req.ContentType = 'application/json; charset=utf-8'
             $req.Headers['x-goog-api-key'] = $ApiKey
             $req.KeepAlive = $false
-            $req.Timeout = 45000
-            $req.ReadWriteTimeout = 45000
+            $req.Timeout = 55000
+            $req.ReadWriteTimeout = 55000
             $req.ContentLength = $bodyBytes.Length
 
             $reqStream = $req.GetRequestStream()
@@ -247,6 +247,7 @@ function Invoke-Gemini {
             }
             $lastError = "Model $model failed (HTTP $statusCode): $errDetail"
             if ($statusCode -in @(0, 400, 404, 429, 500, 502, 503, 504)) {
+                Write-Host "[FALLBACK] $model failed (HTTP $statusCode), trying next candidate..." -ForegroundColor Yellow
                 Start-Sleep -Milliseconds 1200
                 continue
             }
@@ -718,6 +719,19 @@ Return ONLY valid JSON:
   "agentThought": "1 measured closing statement."
 }
 "@
+            $conciseTimeline = @()
+            foreach ($row in @($Body.previous.crossexamine.timeline)) {
+                $conciseTimeline += [ordered]@{
+                    recordedTime    = $row.recordedTime
+                    event           = $row.event
+                    source          = $row.source
+                    timeReliability = $row.timeReliability
+                    status          = $row.status
+                    corroboration   = $row.corroboration
+                    evidenceIds     = $row.evidenceIds
+                    spanIds         = $row.spanIds
+                }
+            }
             $verdictInput = @{
                 stage1Depth = @{
                     evidenceLedger     = $Body.previous.extract.evidenceLedger
@@ -726,7 +740,7 @@ Return ONLY valid JSON:
                     recoveredDocuments = $Body.previous.extract.recoveredDocuments
                 }
                 stage2Conflicts = @{
-                    timeline       = $Body.previous.crossexamine.timeline
+                    timeline       = $conciseTimeline
                     contradictions = $Body.previous.crossexamine.contradictions
                     tensions       = $Body.previous.crossexamine.tensions
                 }
