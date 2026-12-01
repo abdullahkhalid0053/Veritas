@@ -1646,10 +1646,10 @@
 
     el.themeToggle.addEventListener('click', () => {
       const root = document.documentElement;
-      const dark = root.getAttribute('data-theme') !== 'dark';
-      root.setAttribute('data-theme', dark ? 'dark' : 'light');
-      el.themeToggle.setAttribute('aria-pressed', String(dark));
-      el.themeToggle.textContent = dark ? 'Daylight cluster' : 'Track black';
+      const vivid = root.getAttribute('data-theme') !== 'sky-vivid';
+      root.setAttribute('data-theme', vivid ? 'sky-vivid' : 'sky');
+      el.themeToggle.setAttribute('aria-pressed', String(vivid));
+      el.themeToggle.textContent = vivid ? 'Crisp white mode' : 'Sky vivid mode';
     });
 
     const toggleSource = () => {

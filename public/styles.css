@@ -1,68 +1,67 @@
-/* VERITAS v5 — Black Automotive Telemetry & Motorsport Investigation Cockpit
-   BMW M4 Competition G82 Smoked Carbon Theme */
+/* VERITAS v7 — Sky Blue & White Forensic Investigation Cockpit */
 
 :root {
-  --bg-desk: #e6e8ee;
-  --bg-paper: rgba(235, 238, 245, 0.86);
-  --bg-sheet: rgba(246, 248, 252, 0.82);
-  --bg-margin: rgba(230, 234, 242, 0.88);
-  --bg-well: rgba(238, 241, 247, 0.88);
-  --bg-highlight: rgba(0, 154, 218, 0.18);
-  --ink: #0f131a;
-  --ink-muted: #4b5566;
-  --rule: rgba(15, 19, 26, 0.12);
-  --rule-strong: rgba(15, 19, 26, 0.28);
-  --accent: #d41620;
-  --accent-blue: #009ada;
-  --accent-navy: #1c3f94;
-  --accent-bg: rgba(212, 22, 32, 0.10);
+  --bg-desk: #e0f2fe;
+  --bg-paper: #ffffff;
+  --bg-sheet: #ffffff;
+  --bg-margin: #f0f9ff;
+  --bg-well: #e0f2fe;
+  --bg-highlight: rgba(56, 189, 248, 0.24);
+  --ink: #075985;
+  --ink-muted: #0284c7;
+  --rule: rgba(2, 132, 199, 0.20);
+  --rule-strong: rgba(2, 132, 199, 0.42);
+  --accent: #0284c7;
+  --accent-blue: #0ea5e9;
+  --accent-navy: #0369a1;
+  --accent-bg: #e0f2fe;
 
-  --status-fact: #0e7a56;
-  --status-fact-bg: rgba(14, 122, 86, 0.12);
-  --status-claim: #16599c;
-  --status-claim-bg: rgba(22, 89, 156, 0.12);
-  --status-inference: #a66208;
-  --status-inference-bg: rgba(166, 98, 8, 0.13);
-  --status-assumption: #7e2e8e;
-  --status-assumption-bg: rgba(126, 46, 142, 0.12);
-  --status-unknown: #515a68;
-  --status-unknown-bg: rgba(81, 90, 104, 0.12);
-  --status-contradicted: #c8192b;
-  --status-contradicted-bg: rgba(200, 25, 43, 0.12);
+  --status-fact: #0369a1;
+  --status-fact-bg: #e0f2fe;
+  --status-claim: #0284c7;
+  --status-claim-bg: #f0f9ff;
+  --status-inference: #075985;
+  --status-inference-bg: #bae6fd;
+  --status-assumption: #0284c7;
+  --status-assumption-bg: #ffffff;
+  --status-unknown: #0369a1;
+  --status-unknown-bg: #ffffff;
+  --status-contradicted: #0c4a6e;
+  --status-contradicted-bg: #bae6fd;
 
   --font-serif: 'Rajdhani', 'IBM Plex Sans', sans-serif;
   --font-sans: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'IBM Plex Mono', Consolas, 'Courier New', monospace;
 }
 
-[data-theme="dark"] {
-  --bg-desk: #050609;
-  --bg-paper: rgba(10, 12, 18, 0.74);
-  --bg-sheet: rgba(7, 9, 13, 0.42);
-  --bg-margin: rgba(8, 10, 14, 0.80);
-  --bg-well: rgba(14, 17, 25, 0.74);
-  --bg-highlight: rgba(0, 154, 218, 0.26);
-  --ink: #f1f4f9;
-  --ink-muted: #a1abbc;
-  --rule: rgba(255, 255, 255, 0.10);
-  --rule-strong: rgba(255, 255, 255, 0.22);
-  --accent: #e31c23;
-  --accent-blue: #009ada;
-  --accent-navy: #1c3f94;
-  --accent-bg: rgba(227, 28, 35, 0.18);
+[data-theme="sky-vivid"] {
+  --bg-desk: #0284c7;
+  --bg-paper: rgba(3, 105, 161, 0.88);
+  --bg-sheet: rgba(12, 74, 110, 0.82);
+  --bg-margin: rgba(7, 89, 133, 0.90);
+  --bg-well: rgba(2, 132, 199, 0.62);
+  --bg-highlight: rgba(255, 255, 255, 0.20);
+  --ink: #ffffff;
+  --ink-muted: #e0f2fe;
+  --rule: rgba(255, 255, 255, 0.24);
+  --rule-strong: rgba(255, 255, 255, 0.48);
+  --accent: #38bdf8;
+  --accent-blue: #7dd3fc;
+  --accent-navy: #ffffff;
+  --accent-bg: rgba(56, 189, 248, 0.24);
 
-  --status-fact: #34d399;
-  --status-fact-bg: rgba(16, 185, 129, 0.14);
-  --status-claim: #60a5fa;
-  --status-claim-bg: rgba(59, 130, 246, 0.14);
-  --status-inference: #f59e0b;
-  --status-inference-bg: rgba(245, 158, 11, 0.16);
-  --status-assumption: #c084fc;
-  --status-assumption-bg: rgba(168, 85, 247, 0.16);
-  --status-unknown: #94a3b8;
-  --status-unknown-bg: rgba(148, 163, 184, 0.14);
-  --status-contradicted: #fb5b68;
-  --status-contradicted-bg: rgba(244, 63, 94, 0.18);
+  --status-fact: #ffffff;
+  --status-fact-bg: rgba(56, 189, 248, 0.28);
+  --status-claim: #e0f2fe;
+  --status-claim-bg: rgba(14, 165, 233, 0.26);
+  --status-inference: #ffffff;
+  --status-inference-bg: rgba(125, 211, 252, 0.22);
+  --status-assumption: #bae6fd;
+  --status-assumption-bg: rgba(2, 132, 199, 0.35);
+  --status-unknown: #e0f2fe;
+  --status-unknown-bg: rgba(255, 255, 255, 0.14);
+  --status-contradicted: #ffffff;
+  --status-contradicted-bg: rgba(12, 74, 110, 0.72);
 }
 
 * { box-sizing: border-box; }
@@ -83,22 +82,24 @@ body {
   position: relative;
 }
 
-/* Full-Viewport BMW M4 Background Photo */
+/* Full-Viewport Sky Blue & White Atmospheric Backdrop */
 .bmw-backdrop {
   position: fixed;
   inset: 0;
   z-index: 0;
-  background-color: #050609;
+  background-color: #e0f2fe;
   background-image:
-    radial-gradient(ellipse at 60% 52%, rgba(6, 8, 12, 0.10) 0%, rgba(5, 6, 10, 0.58) 72%, rgba(4, 5, 8, 0.82) 100%),
-    url('/assets/bmw-m4-bg.jpg');
-  background-position: center center, 58% 52%;
-  background-size: cover, cover;
-  background-repeat: no-repeat, no-repeat;
+    radial-gradient(ellipse at 22% 14%, rgba(255, 255, 255, 0.92) 0%, rgba(224, 242, 254, 0.65) 48%, rgba(186, 230, 253, 0.85) 100%);
+  background-position: center center;
+  background-size: cover;
+  background-repeat: no-repeat;
   pointer-events: none;
 }
-[data-theme="light"] .bmw-backdrop {
-  opacity: 0.26;
+[data-theme="sky-vivid"] .bmw-backdrop {
+  background-color: #0284c7;
+  background-image:
+    radial-gradient(ellipse at 72% 18%, rgba(56, 189, 248, 0.55) 0%, rgba(14, 165, 233, 0.72) 48%, rgba(3, 105, 161, 0.94) 100%);
+  opacity: 1;
 }
 
 .m-stripe {
@@ -107,11 +108,11 @@ body {
   z-index: 45;
   display: grid;
   grid-template-columns: 1fr 1fr 1fr;
-  height: 3px;
+  height: 4px;
 }
-.m-stripe span:nth-child(1) { background: #009ada; }
-.m-stripe span:nth-child(2) { background: #1c3f94; }
-.m-stripe span:nth-child(3) { background: #e31c23; }
+.m-stripe span:nth-child(1) { background: #38bdf8; }
+.m-stripe span:nth-child(2) { background: #0ea5e9; }
+.m-stripe span:nth-child(3) { background: #0284c7; }
 
 .paper-grain {
   position: fixed;
@@ -144,7 +145,7 @@ code, .mono, .mono-sm { font-family: var(--font-mono); font-variant-numeric: tab
 .masthead-top {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
   gap: 14px; padding: 10px 22px; border-bottom: 1px solid var(--rule);
-  background-image: repeating-linear-gradient(135deg, rgba(255,255,255,0.015) 0 2px, transparent 2px 6px);
+  background-image: repeating-linear-gradient(135deg, rgba(14, 165, 233, 0.04) 0 2px, transparent 2px 6px);
 }
 .masthead-id-group { display: flex; align-items: center; gap: 14px; }
 .case-stamp {
@@ -188,12 +189,13 @@ code, .mono, .mono-sm { font-family: var(--font-mono); font-variant-numeric: tab
 
 /* Machined Cockpit Inputs & Buttons */
 .input-plain, .input-mono, .select-plain, .textarea-mono {
-  background: rgba(6, 8, 12, 0.72); color: var(--ink); border: 1px solid var(--rule-strong);
+  background: #ffffff; color: var(--ink); border: 1px solid var(--rule-strong);
   border-radius: 2px; padding: 5px 9px; font-size: 13px; font-family: var(--font-sans);
 }
-[data-theme="light"] .input-plain, [data-theme="light"] .input-mono,
-[data-theme="light"] .select-plain, [data-theme="light"] .textarea-mono {
-  background: #ffffff;
+[data-theme="sky-vivid"] .input-plain, [data-theme="sky-vivid"] .input-mono,
+[data-theme="sky-vivid"] .select-plain, [data-theme="sky-vivid"] .textarea-mono {
+  background: rgba(12, 74, 110, 0.72);
+  color: #ffffff;
 }
 .input-mono, .textarea-mono { font-family: var(--font-mono); font-size: 12px; }
 .input-mono { min-width: 240px; }
@@ -208,18 +210,20 @@ code, .mono, .mono-sm { font-family: var(--font-mono); font-variant-numeric: tab
   font-weight: 500; cursor: pointer; display: inline-flex; align-items: center; justify-content: center;
   letter-spacing: 0.02em;
 }
-.btn:hover:not(:disabled) { border-color: var(--accent-blue); color: #fff; background: rgba(0, 154, 218, 0.22); }
-[data-theme="light"] .btn:hover:not(:disabled) { color: var(--ink); }
+.btn:hover:not(:disabled) { border-color: var(--accent-blue); color: #ffffff; background: var(--accent-blue); }
+[data-theme="sky-vivid"] .btn:hover:not(:disabled) { color: #0369a1; background: #ffffff; border-color: #ffffff; }
 .btn:disabled { opacity: 0.42; cursor: not-allowed; }
 .btn-primary {
   background: var(--accent); color: #ffffff; border-color: var(--accent); font-weight: 600;
   text-transform: uppercase; letter-spacing: 0.05em;
+  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.22);
 }
-[data-theme="dark"] .btn-primary { color: #ffffff; }
-.btn-primary:hover:not(:disabled) { background: #c11218; border-color: #ff474e; color: #fff; }
-.btn-danger { border-color: var(--status-contradicted); color: var(--status-contradicted); }
+[data-theme="sky-vivid"] .btn-primary { background: #ffffff; color: #0284c7; border-color: #ffffff; }
+.btn-primary:hover:not(:disabled) { background: #0369a1; border-color: #0369a1; color: #ffffff; }
+[data-theme="sky-vivid"] .btn-primary:hover:not(:disabled) { background: #e0f2fe; border-color: #ffffff; color: #0c4a6e; }
+.btn-danger { border-color: var(--status-contradicted); color: var(--status-contradicted); border-style: dashed; }
 .btn-sm { padding: 3px 8px; font-size: 11px; }
-.btn-active { background: var(--accent-blue); color: #05070b; border-color: var(--accent-blue); font-weight: 600; }
+.btn-active { background: var(--accent-blue); color: #ffffff; border-color: var(--accent-blue); font-weight: 600; }
 
 /* 3-Column Instrument Grid */
 .instrument-grid {
@@ -539,7 +543,7 @@ code, .mono, .mono-sm { font-family: var(--font-mono); font-variant-numeric: tab
 }
 .cite-chip:hover { background: var(--ink); color: var(--bg-sheet); }
 .cite-chip.span-chip { border-color: var(--accent); color: var(--accent); background: var(--bg-sheet); }
-.cite-chip.span-chip:hover { background: var(--accent); color: #faf8f3; }
+.cite-chip.span-chip:hover { background: var(--accent); color: #ffffff; }
 
 /* Tables */
 .table-wrap { overflow-x: auto; border: 1px solid var(--rule-strong); }
@@ -725,11 +729,12 @@ code, .mono, .mono-sm { font-family: var(--font-mono); font-variant-numeric: tab
   .source-rail {
     position: fixed; right: 0; left: auto; top: 98px; bottom: 0; height: auto; width: 350px; z-index: 42;
     border-left: 1.5px solid var(--accent-blue);
-    background: rgba(8, 10, 14, 0.94);
-    box-shadow: -10px 0 28px rgba(0, 0, 0, 0.65);
+    background: #ffffff;
+    box-shadow: -10px 0 28px rgba(2, 132, 199, 0.18);
   }
-  [data-theme="light"] .source-rail {
-    background: rgba(242, 244, 249, 0.96);
+  [data-theme="sky-vivid"] .source-rail {
+    background: rgba(3, 105, 161, 0.96);
+    box-shadow: -10px 0 28px rgba(12, 74, 110, 0.45);
   }
 }
 @media (max-width: 820px) {
@@ -741,14 +746,14 @@ code, .mono, .mono-sm { font-family: var(--font-mono); font-variant-numeric: tab
 /* First-Class Archival Print / PDF Stylesheet */
 @media print {
   .paper-grain { display: none; }
-  body { background: #fff; color: #000; font-size: 10.5pt; }
+  body { background: #ffffff; color: #075985; font-size: 10.5pt; }
   .masthead-actions, .filter-toolbar, .toc-rail, .source-rail, .folder-tab-bar,
   .intake-status-strip, .intake-controls, .drop-zone, .annotation-bar, .query-form, .query-presets, .btn {
     display: none !important;
   }
-  .masthead { position: static; border-bottom: 2px solid #000; }
+  .masthead { position: static; border-bottom: 2px solid #0284c7; }
   .instrument-grid { display: block; }
-  .tab-panel { display: block !important; padding: 12px 0; break-after: auto; border-bottom: 1px solid #999; }
+  .tab-panel { display: block !important; padding: 12px 0; break-after: auto; border-bottom: 1px solid #7dd3fc; }
   #tab-intake { display: none !important; }
   .chronology-rail { margin-left: 105px; }
   .report-entry, .suspect-record, .conflict-row, .hypo-block { break-inside: avoid; }
@@ -806,7 +811,11 @@ code, .mono, .mono-sm { font-family: var(--font-mono); font-variant-numeric: tab
   display: inline-block; padding: 2px 7px; font-family: var(--font-mono); font-size: 10.5px; font-weight: 600; border: 1px solid currentColor;
 }
 .elim-badge.cleared { color: var(--status-fact); background: var(--status-fact-bg); }
-.elim-badge.probably-cleared { color: var(--accent-blue); background: rgba(0, 154, 218, 0.14); }
+.elim-badge.probably-cleared { color: var(--accent-blue); background: rgba(14, 165, 233, 0.14); border-style: dashed; }
+.elim-badge.insufficient { color: var(--status-inference); background: var(--status-inference-bg); border-style: dotted; }
+.ep-inference { border-style: dashed; }
+.ep-assumption, .ep-unknown { border-style: dotted; }
+.ep-contradicted { border-style: double; border-width: 3px; }
 .elim-badge.active { color: var(--status-contradicted); background: var(--status-contradicted-bg); }
 .elim-badge.insufficient { color: var(--status-inference); background: var(--status-inference-bg); }
 
