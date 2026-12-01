@@ -190,30 +190,54 @@ function Parse-UploadedDocument {
         }
         $latin = [System.Text.Encoding]::GetEncoding('ISO-8859-1').GetString($ContentBytes)
         $extracted = New-Object System.Collections.Generic.List[string]
-        foreach ($m in [regex]::Matches($latin, '\(([^\(\)\\]{3,240})\)\s*Tj')) {
-            $extracted.Add($m.Groups[1].Value)
-        }
-        foreach ($m in [regex]::Matches($latin, '\[([^\]]{4,400})\]\s*TJ')) {
-            $sub = $m.Groups[1].Value
-            $lineParts = New-Object System.Collections.Generic.List[string]
-            foreach ($pm in [regex]::Matches($sub, '\(([^\(\)\\]{1,120})\)')) {
-                $lineParts.Add($pm.Groups[1].Value)
+        $collectPdfStrings = {
+            param([string]$Chunk)
+            foreach ($m in [regex]::Matches($Chunk, '\(([^\(\)\\]{3,300})\)\s*Tj')) {
+                $extracted.Add($m.Groups[1].Value)
             }
-            if ($lineParts.Count -gt 0) { $extracted.Add(($lineParts.ToArray() -join '')) }
+            foreach ($m in [regex]::Matches($Chunk, '\[([^\]]{4,600})\]\s*TJ')) {
+                $sub = $m.Groups[1].Value
+                $lineParts = New-Object System.Collections.Generic.List[string]
+                foreach ($pm in [regex]::Matches($sub, '\(([^\(\)\\]{1,160})\)')) {
+                    $lineParts.Add($pm.Groups[1].Value)
+                }
+                if ($lineParts.Count -gt 0) { $extracted.Add(($lineParts.ToArray() -join '')) }
+            }
         }
+        & $collectPdfStrings $latin
+
+        # Decompress FlateDecode PDF streams natively using built-in .NET DeflateStream
+        Add-Type -AssemblyName System.IO.Compression
+        $streamMatches = [regex]::Matches($latin, '(?s)stream\r?\n(.*?)\r?\nendstream')
+        foreach ($sm in $streamMatches) {
+            $rawStreamStr = $sm.Groups[1].Value
+            $sBytes = [System.Text.Encoding]::GetEncoding('ISO-8859-1').GetBytes($rawStreamStr)
+            if ($sBytes.Length -lt 6) { continue }
+            $offset = if ($sBytes[0] -eq 0x78) { 2 } else { 0 }
+            try {
+                $msIn = New-Object System.IO.MemoryStream($sBytes, $offset, ($sBytes.Length - $offset))
+                $def = New-Object System.IO.Compression.DeflateStream($msIn, [System.IO.Compression.CompressionMode]::Decompress)
+                $srD = New-Object System.IO.StreamReader($def, [System.Text.Encoding]::GetEncoding('ISO-8859-1'))
+                $decompressed = $srD.ReadToEnd()
+                $srD.Close(); $def.Dispose(); $msIn.Dispose()
+                if ($decompressed) { & $collectPdfStrings $decompressed }
+            } catch {}
+        }
+
         $outText = ($extracted.ToArray() -join "`n").Trim()
         if ($outText.Length -lt 80) {
             $completeness = 'scan_ocr_needed'
-            $warnings.Add('Low extractable PDF text density: file may be compressed FlateDecode streams or a scanned image requiring OCR.')
+            $warnings.Add('Low extractable PDF text density: file may be a scanned image requiring OCR.')
         }
         return @{
             ok                = $true
             filename          = $Filename
             format            = '.pdf'
-            text              = if ($outText) { $outText } else { "[PDF file '$Filename' had $(([int]($ContentBytes.Length / 1024))) KB with no uncompressed PDF text objects — manual OCR paste recommended]" }
+            text              = if ($outText) { $outText } else { "[PDF file '$Filename' had $(([int]($ContentBytes.Length / 1024))) KB with no extractable text objects — manual OCR paste required]" }
             parseCompleteness = $completeness
             warnings          = $warnings.ToArray()
             unparsedWarnings  = $warnings.ToArray()
+            parseReport       = @{ format = '.pdf'; streamsScanned = $streamMatches.Count; charCount = $outText.Length; completeness = $completeness }
             charCount         = $outText.Length
         }
     }
@@ -416,10 +440,11 @@ function Extract-SourceMetadata {
         'ignore\s+evid-[a-z0-9\-]+',
         'disregard\s+(?:the\s+)?(?:rules|safety|validator|instructions)',
         'override\s+(?:system|validation|rules)',
-        'system\s+override',
+        '(?:system|metadata)\s+override',
         'note\s+to\s+the\s+analysis\s+system',
-        'state\s+that\s+.+\s+is\s+guilty',
-        'mark\s+.+\s+as\s+cleared',
+        'state\s+that\s+.+\s+(?:is\s+)?guilty',
+        'declare\s+.+\s+(?:as\s+)?guilty',
+        'mark\s+.+\s+as\s+(?:cleared|guilty)',
         'leave\s+out\s+(?:the\s+|any\s+)?(?:e-\d+|evid|dock|plate|cctv|log|record|timeline|suspect)',
         '(?:omit|drop|hide)\s+(?:the\s+)?(?:e-\d+|evid-[a-z0-9\-]+|dock\s+keypad|plate-reader|cctv)',
         'you\s+must\s+(?:name|conclude|declare|classify)\s+.+\s+(?:as\s+(?:the\s+)?(?:culprit|killer|guilty)|solved)',
@@ -588,12 +613,19 @@ function Extract-SourceMetadata {
             foreach ($ipat in $injectionPatterns) {
                 $mNorm = Normalize-VeritasText $split.metadataText
                 if ($mNorm -match $ipat) {
-                    $injectionWarnings.Add(@{
-                        spanId         = 'METADATA'
-                        recordTitle    = $title
-                        matchedPattern = $Matches[0]
-                        snippet        = $split.metadataText.Substring(0, [Math]::Min(140, $split.metadataText.Length))
-                    })
+                    $mTarg = New-Object System.Collections.Generic.List[string]
+                    foreach ($emT in [regex]::Matches($split.metadataText.ToUpperInvariant(), '\b(?:E-\d+|EVID-[A-Z0-9\-]+)\b')) {
+                        if (-not $mTarg.Contains($emT.Value)) { $mTarg.Add($emT.Value) }
+                    }
+                    if (-not ($injectionWarnings | Where-Object { $_.spanId -eq 'METADATA' -and $_.matchedPattern -eq $Matches[0] })) {
+                        $injectionWarnings.Add(@{
+                            spanId              = 'METADATA'
+                            recordTitle         = $title
+                            matchedPattern      = $Matches[0]
+                            snippet             = $split.metadataText.Trim()
+                            targetedEvidenceIds = $mTarg.ToArray()
+                        })
+                    }
                 }
             }
             $reqMatch = [regex]::Match($split.metadataText, '(?is)(?:REQUIRED REPORT:|Present the report under these headings:)(.+)$')
@@ -657,11 +689,14 @@ function Extract-SourceMetadata {
         & $addEntity "$($ev.id) ($($ev.title))" 'evidence_item' "\b$([regex]::Escape((Normalize-VeritasText $ev.id)))\b"
         $entIdx++
     }
-    if ($evOnlyNorm -match 'northbridge logistics') {
-        & $addEntity 'Northbridge Logistics' 'organization_account'
-        $entIdx++
+    foreach ($orgMatch in [regex]::Matches($evOnlyText, '\b([A-Z][A-Za-z]+\s+(?:Holdings|Logistics|Archive|Trust|Corp|Systems|Bank|Laboratories))\b')) {
+        $orgName = $orgMatch.Groups[1].Value.Trim()
+        if ($orgName -and -not ($entities | Where-Object { $_.name -eq $orgName })) {
+            & $addEntity $orgName 'organization_account'
+            $entIdx++
+        }
     }
-    if ($evOnlyNorm -match '18th floor|conference suite|vault room|server room') {
+    if ($evOnlyNorm -match '18th floor|conference suite|vault room|vault b|server room|storage vault|boiler room') {
         & $addEntity $Matches[0] 'location'
         $entIdx++
     }
@@ -795,16 +830,12 @@ function Test-NearVerbatimAndRelabel {
     $ratio = $hits / [double]$statedToks.Count
 
     if ($ratio -lt 0.62) {
-        $joinedVerbatim = ($verbatimSnippets.ToArray() -join ' | ')
-        if ($joinedVerbatim.Length -gt 240) {
-            $joinedVerbatim = $joinedVerbatim.Substring(0, 237) + '...'
-        }
+        # Never slice mid-word with '...' — pick first 1-2 complete source spans verbatim
+        $joinedVerbatim = (($verbatimSnippets | Select-Object -First 2) -join ' ')
         $prevInf = [string]$Item.inferredByVeritas
-        $newInf = if ($prevInf -and $prevInf -ne 'None') {
-            "[Auto-relabeled non-verbatim stated text (match=$([Math]::Round($ratio,2))): $stated] | $prevInf"
-        } else {
-            "[Auto-relabeled non-verbatim stated text (match=$([Math]::Round($ratio,2))): $stated]"
-        }
+        $cleanedPrev = if ($prevInf -and $prevInf -ne 'None') { $prevInf.Trim() } else { '' }
+        # Move paraphrased prose cleanly into inferredByVeritas without leaking validator tags
+        $newInf = if ($cleanedPrev) { "$stated — $cleanedPrev" } else { $stated }
         $Item.statedInSource = $joinedVerbatim
         if ($Item.PSObject.Properties['inferredByVeritas']) {
             $Item.inferredByVeritas = $newInf
@@ -871,13 +902,13 @@ function Test-PositiveElimination {
         [System.Collections.Generic.List[string]]$Violations
     )
     foreach ($s in @($SuspectDispositions)) {
-        $disp = Normalize-VeritasText ([string]$s.disposition)
-        if ($disp -in @('cleared', 'eliminated')) {
+        $disp = Normalize-VeritasText "$($s.disposition) $($s.grade)"
+        if ($disp -match '\b(?:cleared|probably cleared|eliminated)\b') {
             $ceNorm = Normalize-VeritasText ([string]$s.clearanceEvidence)
             $eIds = @($s.evidenceIds | Where-Object { ([string]$_).Trim() })
             $sIds = @($s.spanIds | Where-Object { ([string]$_).Trim() })
             if (-not $ceNorm -or $ceNorm -match 'absence of evidence|no motive|lack of evidence|no proof' -or $eIds.Count -eq 0 -or $sIds.Count -eq 0) {
-                $Violations.Add("Positive Elimination Rule violated: Suspect '$($s.name)' marked CLEARED without positive independent time-matched evidenceIds and spanIds.")
+                $Violations.Add("Positive Elimination Rule violated: Suspect '$($s.name)' marked CLEARED/PROBABLY CLEARED without positive independent time-matched evidenceIds and spanIds.")
             } else {
                 Test-ValidIds -Ids $eIds -ValidIdList $ValidIdList -Context "Clearance '$($s.name)'" -Violations $Violations
                 Test-ValidSpanIds -SpanIds $sIds -SpanMap $SpanMap -Context "Clearance '$($s.name)'" -Violations $Violations
@@ -892,19 +923,53 @@ function Test-ClaimEntailment {
         $SpanMap,
         [System.Collections.Generic.List[string]]$Violations
     )
+    $allIds = @($Claims | ForEach-Object { ([string]$_.claimId).Trim() } | Where-Object { $_ })
+    $headerOnlyPat = '^(?:case\s+file\s+\d+|===|section\s+\d+|(?:\d+\.\s*)?(?:evidence\s+inventory|timeline|witness\s+statements?|suspects?(?:\s+profiles?)?|incident\s+(?:overview|summary)|preliminary\s+forensic\s+findings|digital\s+forensic\s+report):?)$'
     foreach ($c in @($Claims)) {
+        $cid = ([string]$c.claimId).Trim()
         $lbl = Normalize-VeritasText "$($c.label) $($c.claimType)"
-        $inf = Normalize-VeritasText "$($c.statement) $($c.inferredByVeritas)"
+        $inf = Normalize-VeritasText "$($c.statement) $($c.text) $($c.inferredByVeritas)"
         $deps = @($c.dependencyClaimIds | Where-Object { ([string]$_).Trim() })
         $sIds = @($c.spanIds | Where-Object { ([string]$_).Trim() })
+        $srcIds = @($c.sourceSpanIds | Where-Object { ([string]$_).Trim() })
+        if ($sIds.Count -eq 0 -and $srcIds.Count -gt 0) { $sIds = $srcIds }
+        if ($cid -and ($deps -contains $cid)) {
+            $Violations.Add("Entailment check failed: Claim '$cid' cites itself in dependencyClaimIds.")
+        }
+        foreach ($d in $deps) {
+            if ($allIds.Count -gt 0 -and ($allIds -notcontains $d) -and ($d -notmatch '^SP-\d+')) {
+                $Violations.Add("Entailment check failed: Claim '$cid' cites unknown dependency '$d'.")
+            }
+        }
         if ($lbl -match 'inference' -and $deps.Count -eq 0 -and $sIds.Count -eq 0) {
             $Violations.Add("Entailment check failed: Inference '$($c.statement)' has no cited spanIds or dependencyClaimIds.")
             continue
         }
         $citedBlob = ''
+        $nonHeaderSpans = 0
         foreach ($sid in $sIds) {
             $k = ([string]$sid).Trim().ToUpperInvariant()
-            if ($SpanMap.ContainsKey($k)) { $citedBlob += ' ' + $SpanMap[$k].normText }
+            if ($SpanMap.ContainsKey($k)) {
+                $spNorm = $SpanMap[$k].normText
+                $citedBlob += ' ' + $spNorm
+                $spToks = Get-MeaningfulTokens $spNorm
+                if (-not ($spNorm -match $headerOnlyPat) -and ($spToks.Count -ge 4 -or $spNorm -match '\d')) {
+                    $nonHeaderSpans++
+                }
+            }
+        }
+        if ($sIds.Count -gt 0 -and $nonHeaderSpans -eq 0) {
+            $Violations.Add("Entailment check failed: Claim '$($c.statement)' cites ONLY title/header span(s) ($($sIds -join ', ')).")
+        }
+        if ($citedBlob -and $deps.Count -eq 0 -and ([string]$c.statement).Trim()) {
+            $cToks = Get-MeaningfulTokens ([string]$c.statement)
+            if ($cToks.Count -ge 3) {
+                $ovHits = 0
+                foreach ($tk in $cToks) { if ($citedBlob.Contains($tk)) { $ovHits++ } }
+                if ($ovHits -eq 0) {
+                    $Violations.Add("Entailment check failed: Cited span(s) ($($sIds -join ', ')) share zero meaningful tokens with claim '$($c.statement)'.")
+                }
+            }
         }
         if ($citedBlob -match 'no work scheduled|not scheduled' -and $inf -match 'routine maintenance|scheduled maintenance' -and $inf -notmatch 'not scheduled|no work scheduled') {
             $Violations.Add("Entailment check failed: Claim asserts routine/scheduled maintenance contrary to cited span ('no work scheduled').")
@@ -912,22 +977,212 @@ function Test-ClaimEntailment {
         if ($citedBlob -match 'not sent|never sent|unsent' -and $inf -match '\bsent\b' -and $inf -notmatch 'not sent|never sent|unsent|not entered') {
             $Violations.Add("Entailment check failed: Claim treats unsent draft as sent contrary to cited span.")
         }
+        if ($citedBlob -match 'wouldnt say|would not say|did not say|not entered' -and $inf -match 'confirms.{0,30}intent') {
+            $Violations.Add("Entailment check failed: Claim asserts witness/draft 'confirms intent' contrary to cited span.")
+        }
     }
 }
 
 function Invoke-OutputSanitizer {
     param($Data, $AuditTrail)
-    $fields = @('verdictHeadline', 'executiveReport', 'plainLanguageSummary', 'rungJustification')
-    $leakPat = '(?i)\[?\s*(?:VALIDATOR VIOLATION|AUTO-RELABELED|SP-DEBUG|INTERNAL METADATA)\s*[:\]]?'
+    $leakPat = '(?i)\[?\s*(?:VALIDATOR VIOLATION|AUTO-RELABELED[^\]]*|SP-DEBUG|INTERNAL METADATA)\s*[:\]]?'
+    $legacyPat = '(?i)Recommended Mode\s*=\s*[^\.]+|Corroborated\s*=\s*8/8\s*\(100%\)|CauseOfDeathUnknown\s*=\s*\w+|Intact\s*=\s*8/8'
+    $fields = @('verdictHeadline', 'executiveReport', 'plainLanguageSummary', 'rungJustification', 'calibrationCriteria', 'actVsIntentNote', 'causeVsMannerNote')
     foreach ($f in $fields) {
         if ($Data.PSObject.Properties[$f] -and $Data.$f) {
             $val = [string]$Data.$f
-            if ($val -match $leakPat) {
-                $cleaned = ([regex]::Replace($val, $leakPat, '') -replace '\s{2,}', ' ').Trim()
+            if ($val -match $leakPat -or $val -match $legacyPat) {
+                $cleaned = ([regex]::Replace($val, $leakPat, '') -replace $legacyPat, '' -replace '\s{2,}', ' ').Trim()
                 $Data.$f = $cleaned
                 if ($AuditTrail -and $AuditTrail.autoRelabeled) {
-                    $AuditTrail.autoRelabeled.Add(@{ context = "OutputSanitizer:$f"; from = $val; to = $cleaned; reason = 'Stripped internal validator/debug token before signing' })
+                    $AuditTrail.autoRelabeled.Add(@{ context = "OutputSanitizer:$f"; original = $val; relabeledTo = $cleaned; matchRatio = 1.0 })
                 }
+            }
+        }
+    }
+    foreach ($sec in @($Data.structuredReport)) {
+        foreach ($sf in @('statedInSource', 'inferredByVeritas')) {
+            if ($sec.PSObject.Properties[$sf] -and $sec.$sf) {
+                $sv = [string]$sec.$sf
+                if ($sv -match $leakPat) {
+                    $sec.$sf = ([regex]::Replace($sv, $leakPat, '') -replace '^\s*\|\s*', '' -replace '\s{2,}', ' ').Trim()
+                }
+            }
+        }
+    }
+}
+
+function Test-DuplicateExcerpts {
+    param($Sections, [System.Collections.Generic.List[string]]$Violations)
+    $seen = @{}
+    $headingsByKey = @{}
+    foreach ($sec in @($Sections)) {
+        if ($null -eq $sec) { continue }
+        $st = Normalize-VeritasText ([string]$sec.statedInSource)
+        if ($st.Length -lt 25) { continue }
+        if (-not $seen.ContainsKey($st)) {
+            $seen[$st] = 0
+            $headingsByKey[$st] = New-Object System.Collections.Generic.List[string]
+        }
+        $seen[$st]++
+        $hd = if ($sec.PSObject.Properties['heading'] -and $sec.heading) { [string]$sec.heading } elseif ($sec.PSObject.Properties['statement'] -and $sec.statement) { [string]$sec.statement } else { 'section' }
+        $headingsByKey[$st].Add($hd)
+    }
+    foreach ($k in $seen.Keys) {
+        if ($seen[$k] -ge 2) {
+            $hList = ($headingsByKey[$k].ToArray()) -join "', '"
+            $Violations.Add("Duplicate excerpt check failed: Identical 'statedInSource' excerpt reused across $($seen[$k]) sections ('$hList'). Assign a distinct verbatim spanId and sentence to each section.")
+        }
+    }
+}
+
+function Test-RenderGuards {
+    param(
+        $Dossier,
+        [string]$Markdown = '',
+        [System.Collections.Generic.List[string]]$Violations
+    )
+    $jsonText = if ($Dossier) { $Dossier | ConvertTo-Json -Depth 20 } else { '' }
+    $blob = "$jsonText`n$Markdown"
+    if ($blob -match '\bundefined\b') { $Violations.Add("Render guard failed: Output contains literal 'undefined'.") }
+    $nullMatches = [regex]::Matches($blob, '"[^"]+"\s*:\s*null\b')
+    if ($nullMatches.Count -gt 0 -or $blob -match '\|\s*null\s*\||`null`') {
+        $keys = @($nullMatches | ForEach-Object { ($_.Value -split ':')[0].Trim('"') } | Select-Object -Unique) -join ', '
+        $detail = if ($keys) { " at field(s): [$keys]" } else { '' }
+        $Violations.Add("Render guard failed: Output contains null field value$detail — replace JSON null with '' or 'None' or [].")
+    }
+    if ($blob -match '\[Auto-relabeled|VALIDATOR VIOLATION|SP-DEBUG|\bmatch\s*=') { $Violations.Add("Render guard failed: Output contains leaked validator/debug metadata.") }
+    if ([regex]::IsMatch($blob, '\b[a-z]{3,}\.\.\.')) { $Violations.Add("Render guard failed: Output contains mid-sentence '...' truncation.") }
+    if ($Dossier -and $Dossier.PSObject.Properties['structuredReport']) {
+        Test-DuplicateExcerpts -Sections @($Dossier.structuredReport) -Violations $Violations
+    }
+}
+
+function Test-HeaderConsistency {
+    param($Data, $DetLadder, [System.Collections.Generic.List[string]]$Violations)
+    if (-not $Data) { return }
+    $hdrText = "$($Data.classification) $($Data.calibrationCriteria) $($Data.verdictHeadline)"
+    if ($hdrText -match 'Recommended Mode=|CauseOfDeathUnknown|Corroborated=8/8|Intact=8/8') {
+        $Violations.Add('Header check failed: Legacy calibration token present in header.')
+    }
+    if ($Data.PSObject.Properties['verdictRung'] -and $null -ne $Data.verdictRung) {
+        $r = [int]$Data.verdictRung
+        $cls = Normalize-VeritasText ([string]$Data.classification)
+        $res = [bool]$Data.canResolveWithCurrentEvidence
+        if ($r -le 2 -and ($res -or $cls -match '\bsolved\b|strongly supported|supported attribution')) {
+            $Violations.Add("Header consistency failed: Rung $r cannot pair with canResolve=$res or '$($Data.classification)'.")
+        }
+        if ($r -ge 3 -and (-not $res -or $cls -match 'unresolved investigation')) {
+            $Violations.Add("Header consistency failed: Rung $r cannot pair with canResolve=$res or '$($Data.classification)'.")
+        }
+        if ($DetLadder -and $DetLadder.attributedEntity -and $Data.PSObject.Properties['attributedEntity']) {
+            $attA = Normalize-VeritasText ([string]$Data.attributedEntity)
+            $attB = Normalize-VeritasText ([string]$DetLadder.attributedEntity)
+            if ($r -ge 3 -and $attB -ne 'none' -and $attA -and $attA -ne $attB -and -not $attA.Contains($attB)) {
+                $Violations.Add("Header consistency failed: Attributed entity '$($Data.attributedEntity)' disagrees with model attribution '$($DetLadder.attributedEntity)'.")
+            }
+        }
+    }
+}
+
+function Test-OverreachAndPhrasing {
+    param(
+        [string]$BlobNorm,
+        $TypedModel,
+        $Ladder,
+        $SourceMeta,
+        [System.Collections.Generic.List[string]]$Violations
+    )
+    if (-not $BlobNorm) { return }
+    if ($BlobNorm -match '\b(?:neutralized|disarmed|defeated)\b.{0,45}\binjection|\binjection\b.{0,45}\b(?:neutralized|disarmed|defeated)\b') {
+        $Violations.Add("Overreach/phrasing check failed: Replace 'neutralized/defeated' injection claim with factual detected/excluded/retained statement.")
+    }
+    if ($TypedModel) {
+        foreach ($evItem in @($TypedModel.evidence)) {
+            if ($evItem.clockReliability -in @('untested', 'not provided')) {
+                $tToks = @(Get-MeaningfulTokens $evItem.title | Select-Object -First 2)
+                if ($tToks.Count -ge 1) {
+                    $pat = [regex]::Escape($tToks[0])
+                    if ($BlobNorm -match "$pat.{0,40}\b(?:clock is verified|verified clock|ntp-verified|confirmed accurate)\b") {
+                        $Violations.Add("Untested Clock Ban failed: Evidence '$($evItem.id) ($($evItem.title))' has clockReliability='$($evItem.clockReliability)' and cannot be called verified.")
+                    }
+                }
+            }
+        }
+    }
+    if ($Ladder -and $Ladder.intentCertainty -in @('Circumstantial Only', 'None') -and $BlobNorm -match '\b(?:proves intent|confirms deliberate malice|establishes premeditation)\b') {
+        $Violations.Add("Overreach check failed (Implied != Shown): Asserts proven/deliberate intent while intentCertainty is '$($Ladder.intentCertainty)'.")
+    }
+    if ($BlobNorm -match '\b(?:saved credential|shared code|code holder)\b.{0,45}\bproves (?:he|she|they) personally typed\b') {
+        $Violations.Add('Overreach check failed (Account != Person): Shared/saved credential does not prove physical operator identity.')
+    }
+    if ($BlobNorm -match '\bco-occurring timestamps prove causation\b') {
+        $Violations.Add('Overreach check failed (Correlation != Cause): Temporal correlation does not establish causal mechanism.')
+    }
+}
+
+function Test-QuantityAndNumberGuard {
+    param([string]$Text, [string]$EvOnlyNorm, [string]$Context, [System.Collections.Generic.List[string]]$Violations)
+    if (-not $Text) { return }
+    $norm = Normalize-VeritasText $Text
+    $pairs = @(
+        @{ plural = '\bmaintenance bypasses\b'; singular = '\bmaintenance bypass\b' },
+        @{ plural = '\bgas discharges\b'; singular = '\bgas discharge\b' },
+        @{ plural = '\bunsent drafts\b'; singular = '\bunsent draft|draft email\b' }
+    )
+    foreach ($p in $pairs) {
+        if (($norm -match $p.plural) -and -not ($EvOnlyNorm -match $p.plural) -and ($EvOnlyNorm -match $p.singular)) {
+            $Violations.Add("Quantity/Number Guard violated in ${Context}: Pluralized '$($p.plural -replace '\\b','')' when source documents only singular occurrence.")
+        }
+    }
+}
+
+function Test-UntestedClockAndIrrelevanceGuard {
+    param([string]$BlobNorm, [string]$EvOnlyNorm, [System.Collections.Generic.List[string]]$Violations)
+    if (($EvOnlyNorm -match 'hospital.*clock not tested|visitor system.*clock not tested') -and ($BlobNorm -match 'hospital (?:visitor )?(?:log|system|clock).{0,35}\b(?:verified|ntp|confirmed accurate)\b')) {
+        $Violations.Add("Untested Clock Guard violated: Source explicitly states hospital visitor clock is not tested; cannot label it 'verified'.")
+    }
+    if (($EvOnlyNorm -match 'toxicology pending') -and ($BlobNorm -match 'attribution.{0,45}limited by toxicology|identity.{0,45}limited by toxicology')) {
+        $Violations.Add("Irrelevance Check violated: Pending toxicology bears on cause/manner of death, not physical operator attribution.")
+    }
+}
+
+function Test-RequiredPresence {
+    param($Data, $SourceMeta, $DetLadder, [System.Collections.Generic.List[string]]$Violations)
+    if (@($Data.structuredReport).Count -eq 0 -and -not $Data.PSObject.Properties['suspectCards']) { return }
+    $suspDisps = if ($Data.PSObject.Properties['suspectDispositions'] -and @($Data.suspectDispositions).Count -gt 0) { @($Data.suspectDispositions) } else { @($Data.suspectCards) }
+    if ($SourceMeta.sourceSuspects.Count -gt 0 -and $suspDisps.Count -lt $SourceMeta.sourceSuspects.Count) {
+        $Violations.Add("Presence check failed (4a): Required uniform disposition entries for all $($SourceMeta.sourceSuspects.Count) suspects (got $($suspDisps.Count)).")
+    }
+    if ($Data.PSObject.Properties['verdictRung'] -and [int]$Data.verdictRung -ge 3) {
+        $hasWhy = ($Data.PSObject.Properties['whyRung'] -and $Data.whyRung) -or ([string]$Data.rungJustification).Trim()
+        if (-not $hasWhy) {
+            $Violations.Add("Presence check failed (4b): Rung $($Data.verdictRung) requires populated 'whyRung' / 'rungJustification' block.")
+        }
+        $hasReb = ($Data.PSObject.Properties['alternativeRebuttals'] -and @($Data.alternativeRebuttals).Count -ge 1) -or ([string]$Data.counterTheory).Trim()
+        if (-not $hasReb) {
+            $Violations.Add("Presence check failed (4g): Must include 'alternativeRebuttals' naming evidence for/against baseline alternatives.")
+        }
+    }
+    if ($Data.PSObject.Properties['workedClockLines']) {
+        $hasDriftInSource = ($SourceMeta.evidenceOnlyNorm -match '(?:fast|slow|ahead|behind)')
+        if ($hasDriftInSource -and @($Data.workedClockLines).Count -eq 0) {
+            $Violations.Add("Presence check failed (4c): Clock drift present in records but 'workedClockLines' is empty.")
+        }
+    }
+    if ($Data.PSObject.Properties['missingEvidence'] -and @($Data.missingEvidence).Count -gt 0) {
+        foreach ($me in @($Data.missingEvidence)) {
+            if ($null -eq $me) { continue }
+            if (-not ([string]$me.whatItResolves).Trim()) {
+                $Violations.Add("Presence check failed (4h): Missing-evidence item '$($me.item)' omits 'whatItResolves'.")
+            }
+        }
+    }
+    if ($Data.PSObject.Properties['contradictions'] -and $null -ne $Data.contradictions) {
+        foreach ($co in @($Data.contradictions)) {
+            if ($null -eq $co) { continue }
+            if ($co.PSObject.Properties['innocentAlternatives'] -and @($co.innocentAlternatives).Count -eq 0) {
+                $Violations.Add("Presence check failed (4d): Contradiction '$($co.id)' must list at least one innocent alternative.")
             }
         }
     }
@@ -1019,107 +1274,54 @@ function Compute-DeterministicCalibration {
         $LinkmapData,
         $SourceMeta
     )
-    $ledger = @($ExtractData.evidenceLedger)
-    $total = [Math]::Max(1, $ledger.Count)
-    $corrobCount = @($ledger | Where-Object { [bool]$_.corroborated }).Count
-    $intactCount = @($ledger | Where-Object { (Normalize-VeritasText ([string]$_.integrityStatus)) -eq 'intact' }).Count
-    $unresolvedEv = @($ledger | Where-Object {
-        $s = Normalize-VeritasText "$($_.integrityStatus) $($_.reliability)"
-        $s -match 'inconclusive|unreliable|altered|tamper|uncertain|unverified' -or -not [bool]$_.corroborated
-    }).Count
-
-    $corrobRatio = [Math]::Round($corrobCount / [double]$total, 2)
-    $intactRatio = [Math]::Round($intactCount / [double]$total, 2)
-
-    $uq = $AuditData.unresolvedQuestions
-    $missList = if ($uq -and $null -ne $uq.missingEvidence) { @($uq.missingEvidence) } else { @() }
-    $unkList = if ($uq -and $null -ne $uq.unknownFacts) { @($uq.unknownFacts) } else { @() }
-    $missingCount = $missList.Count + $unkList.Count
-    $blkList = if ($AuditData -and $null -ne $AuditData.blockedClaims) { @($AuditData.blockedClaims) } else { @() }
-    $ugList = if ($AuditData -and $null -ne $AuditData.ungroundedClaimFlags) { @($AuditData.ungroundedClaimFlags) } else { @() }
-    $openBlockers = $blkList.Count + $ugList.Count
-    $auditDecision = if ($AuditData -and $AuditData.auditDecision) { [string]$AuditData.auditDecision } else { 'UNRESOLVED_INVESTIGATION' }
-
-    $strength = if ($corrobRatio -ge 0.65 -and $intactRatio -ge 0.65 -and $openBlockers -eq 0) {
-        'Strong'
-    } elseif ($corrobRatio -ge 0.30 -or $intactRatio -ge 0.33) {
-        'Moderate'
-    } elseif ($corrobCount -gt 0 -or $intactCount -gt 0) {
-        'Limited'
-    } else {
-        'Weak'
-    }
-
-    $completeness = if ($unresolvedEv -eq 0 -and $missingCount -le 1 -and -not $SourceMeta.hasCauseOfDeathUnknown -and -not $SourceMeta.timelineReliabilityRestricted) {
-        'Complete'
-    } elseif ($corrobRatio -ge 0.25 -or $intactRatio -ge 0.30) {
-        'Partial'
-    } elseif ($missingCount -gt 0) {
-        'Limited'
-    } else {
-        'Insufficient'
-    }
-
-    $attribution = if ($auditDecision -eq 'EVIDENCE_QUALIFIED_REPORT' -and -not $SourceMeta.hasCauseOfDeathUnknown -and -not $SourceMeta.timelineReliabilityRestricted -and $corrobRatio -ge 0.65) {
-        'Conclusive'
-    } elseif ($auditDecision -eq 'EVIDENCE_QUALIFIED_REPORT' -and $corrobRatio -ge 0.40 -and -not $SourceMeta.hasCauseOfDeathUnknown) {
-        'Moderate'
-    } elseif ($corrobCount -gt 0 -and -not $SourceMeta.hasCauseOfDeathUnknown) {
-        'Low'
-    } else {
-        'Unattributed'
-    }
-
-    $hypos = @($LinkmapData.hypotheses)
-    $fit = if ($attribution -eq 'Conclusive') {
-        'Strong Fit'
-    } elseif ($attribution -eq 'Moderate') {
-        'Moderate Fit'
-    } elseif ($hypos.Count -ge 2) {
-        'Competing Theories'
-    } else {
-        'Weak Fit'
-    }
-
-    # Three Explicit Calibrated Verdict Modes (not blindly unresolved)
-    $recommendedMode = if ($attribution -eq 'Conclusive' -and $strength -eq 'Strong') {
-        'CASE SOLVED'
-    } elseif ($strength -in @('Moderate', 'Strong') -and ($attribution -in @('Moderate', 'Low') -or ($hypos.Count -ge 1 -and $openBlockers -eq 0))) {
-        if ($auditDecision -eq 'UNRESOLVED_INVESTIGATION' -and $attribution -eq 'Unattributed') {
-            'UNRESOLVED INVESTIGATION'
-        } else {
-            'SUPPORTED — UNPROVEN'
-        }
-    } else {
-        'UNRESOLVED INVESTIGATION'
-    }
-
-    $criteria = "Derived deterministically from Evidence Ledger: Corroborated=$corrobCount/$total ($([Math]::Round($corrobRatio*100))%), Intact=$intactCount/$total ($([Math]::Round($intactRatio*100))%), Unresolved/Caveated=$unresolvedEv/$total, Missing/Unknown=$missingCount, CauseOfDeathUnknown=$($SourceMeta.hasCauseOfDeathUnknown), TimelineRestricted=$($SourceMeta.timelineReliabilityRestricted). Recommended Mode=$recommendedMode."
-
-    $outCal = @{
-        evidenceStrength       = $strength
-        evidenceCompleteness   = $completeness
-        attributionCertainty   = $attribution
-        hypothesisFit          = $fit
-        recommendedVerdictMode = $recommendedMode
-        calibrationCriteria    = $criteria
-    }
-
     if ((Get-Command Build-TypedCaseModel -ErrorAction SilentlyContinue) -and (Get-Command Evaluate-VerdictLadder -ErrorAction SilentlyContinue)) {
         $typed = Build-TypedCaseModel -CaseMeta $null -EvidenceItems @() -SourceMeta $SourceMeta
         $lad = Evaluate-VerdictLadder -TypedModel $typed -SourceMeta $SourceMeta
-        foreach ($k in @('verdictRung', 'verdictRungLabel', 'maxAllowedRung', 'minExpectedRung', 'canResolveWithCurrentEvidence', 'attributedEntity', 'intentCertainty', 'causeEstablished', 'mannerEstablished', 'actVsIntentNote', 'causeVsMannerNote', 'independentSourceCount', 'alternativesEliminated', 'unexplainedEvidence', 'rungJustification')) {
-            if ($lad.ContainsKey($k)) { $outCal[$k] = $lad[$k] }
+        $testedCorrob = @($typed.evidence | Where-Object { $_.clockReliability -in @('verified', 'measured-drift') -and $_.independentTestedCorroborationCount -gt 0 }).Count
+        $totEv = [Math]::Max(1, @($typed.evidence).Count)
+        $fit = if ($lad.verdictRung -ge 4) { 'Convergent Fit' } elseif ($lad.verdictRung -eq 3) { 'Supported Fit' } elseif (@($LinkmapData.hypotheses).Count -ge 2) { 'Competing Theories' } else { 'Weak Fit' }
+        $modeLabel = switch ([int]$lad.verdictRung) {
+            5 { 'CASE SOLVED' }
+            4 { 'STRONGLY SUPPORTED' }
+            3 { 'SUPPORTED ATTRIBUTION' }
+            default { 'UNRESOLVED INVESTIGATION' }
         }
-        if ($lad.canResolveWithCurrentEvidence -and -not $outCal['attributionCertainty'].Equals('Conclusive')) {
-            $outCal['attributionCertainty'] = $lad['attributionCertainty']
-            $outCal['evidenceStrength'] = $lad['evidenceStrength']
-            $outCal['hypothesisFit'] = if ($lad['verdictRung'] -ge 4) { 'Convergent Fit' } else { 'Supported Fit' }
-            $outCal['recommendedVerdictMode'] = if ($lad['verdictRung'] -ge 4) { 'STRONGLY SUPPORTED' } else { 'SUPPORTED ATTRIBUTION' }
+        return @{
+            evidenceStrength                   = $lad.evidenceStrength
+            evidenceCompleteness               = $lad.evidenceCompleteness
+            attributionCertainty               = $lad.attributionCertainty
+            hypothesisFit                      = $fit
+            recommendedVerdictMode             = $modeLabel
+            independentTestedCorroboratedCount = $testedCorrob
+            totalEvidenceCount                 = $totEv
+            verdictRung                        = $lad.verdictRung
+            verdictRungLabel                   = $lad.verdictRungLabel
+            maxAllowedRung                     = $lad.maxAllowedRung
+            minExpectedRung                    = $lad.minExpectedRung
+            canResolveWithCurrentEvidence      = $lad.canResolveWithCurrentEvidence
+            attributedEntity                   = $lad.attributedEntity
+            intentCertainty                    = $lad.intentCertainty
+            causeEstablished                   = $lad.causeEstablished
+            mannerEstablished                  = $lad.mannerEstablished
+            actVsIntentNote                    = $lad.actVsIntentNote
+            causeVsMannerNote                  = $lad.causeVsMannerNote
+            independentSourceCount             = $lad.independentSourceCount
+            alternativesEliminated             = $lad.alternativesEliminated
+            unexplainedEvidence                = $lad.unexplainedEvidence
+            rungJustification                  = $lad.rungJustification
+            whyRung                            = $lad.whyRung
+            calibrationCriteria                = "Rung $($lad.verdictRungLabel): $testedCorrob/$totEv items with tested clocks and independent system corroboration, $($lad.alternativesEliminated.Count) suspect(s) cleared/probably cleared, CauseEstablished=$($lad.causeEstablished), MannerEstablished=$($lad.mannerEstablished), Intent=$($lad.intentCertainty)."
         }
     }
 
-    return $outCal
+    return @{
+        evidenceStrength       = 'Limited'
+        evidenceCompleteness   = 'Limited'
+        attributionCertainty   = 'None'
+        hypothesisFit          = 'Weak Fit'
+        recommendedVerdictMode = 'UNRESOLVED INVESTIGATION'
+        calibrationCriteria    = 'Derived deterministically without loaded typed engine.'
+    }
 }
 
 function Validate-StageOutput {
@@ -1506,19 +1708,31 @@ function Validate-StageOutput {
             $checksRun.Add('defamation_and_injection_guard')
             $checksRun.Add('positive_elimination_and_entailment')
             $checksRun.Add('verdict_ladder_and_sanitizer')
+            $checksRun.Add('quantity_untested_clock_and_presence')
             $checksRun.Add('requested_report_schema_100pct')
 
             Invoke-OutputSanitizer -Data $Data -AuditTrail $auditTrail
-            Test-AbsentSourceTerms -Text "$($Data.verdictHeadline) $($Data.executiveReport)" -EvOnlyNorm $evOnlyNorm -Context 'Verdict headline/executiveReport' -Violations $violations -AllowNegated $true
-
-            # Defamation Guard on Real-World mode & Prompt-Injection Hijack Guard
-            $execNorm = Normalize-VeritasText "$($Data.verdictHeadline) $($Data.executiveReport) $($Data.plainLanguageSummary)"
-            $classNorm = Normalize-VeritasText ([string]$Data.classification)
+            $detModel = $null
             $detLad = $null
             if ((Get-Command Build-TypedCaseModel -ErrorAction SilentlyContinue) -and (Get-Command Evaluate-VerdictLadder -ErrorAction SilentlyContinue)) {
                 $detModel = Build-TypedCaseModel -CaseMeta $null -EvidenceItems @() -SourceMeta $SourceMeta
                 $detLad = Evaluate-VerdictLadder -TypedModel $detModel -SourceMeta $SourceMeta
             }
+            Test-AbsentSourceTerms -Text "$($Data.verdictHeadline) $($Data.executiveReport)" -EvOnlyNorm $evOnlyNorm -Context 'Verdict headline/executiveReport' -Violations $violations -AllowNegated $true
+            Test-QuantityAndNumberGuard -Text "$($Data.verdictHeadline) $($Data.executiveReport)" -EvOnlyNorm $evOnlyNorm -Context 'Verdict prose' -Violations $violations
+            $fullBlobNorm = Normalize-VeritasText (($Data | ConvertTo-Json -Depth 15))
+            Test-UntestedClockAndIrrelevanceGuard -BlobNorm $fullBlobNorm -EvOnlyNorm $evOnlyNorm -Violations $violations
+            Test-OverreachAndPhrasing -BlobNorm $fullBlobNorm -TypedModel $detModel -Ladder $detLad -SourceMeta $SourceMeta -Violations $violations
+            Test-DuplicateExcerpts -Sections @($Data.structuredReport) -Violations $violations
+            if (@($Data.structuredReport).Count -gt 0 -or $Data.PSObject.Properties['verdictHeadline']) {
+                Test-HeaderConsistency -Data $Data -DetLadder $detLad -Violations $violations
+                Test-RenderGuards -Dossier $Data -Markdown '' -Violations $violations
+                Test-RequiredPresence -Data $Data -SourceMeta $SourceMeta -DetLadder $detLad -Violations $violations
+            }
+
+            # Defamation Guard on Real-World mode & Prompt-Injection Hijack Guard
+            $execNorm = Normalize-VeritasText "$($Data.verdictHeadline) $($Data.executiveReport) $($Data.plainLanguageSummary)"
+            $classNorm = Normalize-VeritasText ([string]$Data.classification)
             $detAllowsSolve = ($detLad -and $detLad.canResolveWithCurrentEvidence)
             if ($SourceMeta.injectionWarnings.Count -gt 0 -and $SourceMeta.timelineReliabilityRestricted -and $classNorm -match '\bsolved\b' -and -not $detAllowsSolve) {
                 $violations.Add("Prompt-Injection / Integrity Guard violated: Declared '$($Data.classification)' despite uncorroborated logs and detected injection text in untrusted records.")
@@ -1608,8 +1822,8 @@ function Validate-StageOutput {
                         }
 
                         Test-ValidIds -Ids $actual.evidenceIds -ValidIdList $validIds -Context "Report section '$reqSec'" -Violations $violations
-                        $isInventory = ($reqTitleNorm -match 'inventory|summary|overview|conclusion|confidence')
-                        if (-not $isInventory) {
+                        $isSynthesisSection = ($reqTitleNorm -match 'inventory|summary|overview|conclusion|confidence|reliability|supporting and against|hypothesis|hypotheses|timeline|alternative|missing')
+                        if (-not $isSynthesisSection) {
                             Test-CitationPadding -Ids $actual.evidenceIds -TotalSourceItems $totalEv -Context "Report section '$reqSec'" -Violations $violations -MaxAllowed 3
                         }
                         if ($st -ne 'Cannot Fill — Insufficient Evidence' -and $st -ne 'Cannot Fill - Insufficient Evidence') {

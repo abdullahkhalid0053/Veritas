@@ -2,3 +2,7 @@
 node_modules/
 .venv/
 __pycache__/
+benchmarks/cases/
+benchmarks/oracles/
+benchmarks/reports/
+data/runs/

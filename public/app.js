@@ -15,6 +15,7 @@
     evidence: [],
     expandedRecords: new Set([0]),
     parsed: null,
+    health: null,
     spansMap: {},
     evidenceMap: {},
     running: false,
@@ -93,6 +94,12 @@
     counterTheoryBox: document.getElementById('counterTheoryBox'),
     actVsIntentVal: document.getElementById('actVsIntentVal'),
     causeVsMannerVal: document.getElementById('causeVsMannerVal'),
+    whyRungBox: document.getElementById('whyRungBox'),
+    separateDetBox: document.getElementById('separateDetBox'),
+    altRebuttalsBox: document.getElementById('altRebuttalsBox'),
+    missingEvidenceBox: document.getElementById('missingEvidenceBox'),
+    injectionFindingsBox: document.getElementById('injectionFindingsBox'),
+    workedClockBox: document.getElementById('workedClockBox'),
     calStrength: document.getElementById('calStrength'),
     calFit: document.getElementById('calFit'),
     calCompleteness: document.getElementById('calCompleteness'),
@@ -165,6 +172,27 @@
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   }
 
+  function safeStr(val, fallback = 'Not provided in submitted records.') {
+    if (val === undefined || val === null) return fallback;
+    const s = String(val).trim();
+    if (!s || s.toLowerCase() === 'undefined' || s.toLowerCase() === 'null') return fallback;
+    return s;
+  }
+
+  function asArr(val) {
+    if (Array.isArray(val)) return val;
+    if (val === undefined || val === null || val === '') return [];
+    return [val];
+  }
+
+  function clockClass(status) {
+    const c = String(status || '').toLowerCase();
+    if (c.includes('verified')) return 'clock-verified';
+    if (c.includes('drift')) return 'clock-drift';
+    if (c.includes('untested')) return 'clock-untested';
+    return 'clock-missing';
+  }
+
   function setBinderCount(id, val) {
     const node = document.getElementById(id);
     if (node) node.textContent = String(val);
@@ -211,6 +239,9 @@
     if (status === 'VALIDATED') {
       el.validationStatusBadge.classList.add('status-validated');
       el.validationStatusBadge.textContent = '■ Validated';
+    } else if (String(status || '').includes('UNRESOLVED FLAGS')) {
+      el.validationStatusBadge.classList.add('status-flags');
+      el.validationStatusBadge.textContent = `▲ ${status}`;
     } else if (String(status || '').startsWith('VALIDATED WITH')) {
       el.validationStatusBadge.classList.add('status-flags');
       el.validationStatusBadge.textContent = `▲ ${status}`;
@@ -258,6 +289,7 @@
     try {
       const res = await fetch('/api/health');
       const data = await res.json();
+      state.health = data;
       el.engineHealthVal.textContent = data.ok && data.hasApiKey ? `Ready (${data.projectId})` : 'Missing API key';
     } catch {
       el.engineHealthVal.textContent = 'Offline';
@@ -480,6 +512,19 @@
     el.stabilityBtn.disabled = true;
     el.stabilityResultBox.classList.add('hidden');
     el.timelineIntervalBox.classList.add('hidden');
+    if (el.workedClockBox) { el.workedClockBox.classList.add('hidden'); el.workedClockBox.innerHTML = ''; }
+    if (el.whyRungBox) { el.whyRungBox.classList.add('hidden'); el.whyRungBox.innerHTML = ''; }
+    if (el.separateDetBox) { el.separateDetBox.classList.add('hidden'); el.separateDetBox.innerHTML = ''; }
+    if (el.altRebuttalsBox) { el.altRebuttalsBox.classList.add('hidden'); el.altRebuttalsBox.innerHTML = ''; }
+    if (el.missingEvidenceBox) { el.missingEvidenceBox.classList.add('hidden'); el.missingEvidenceBox.innerHTML = ''; }
+    if (el.injectionFindingsBox) { el.injectionFindingsBox.classList.add('hidden'); el.injectionFindingsBox.innerHTML = ''; }
+    if (el.dossierSectionsHost) el.dossierSectionsHost.innerHTML = '';
+    if (el.strictContradictionsHost) el.strictContradictionsHost.innerHTML = '';
+    if (el.apparentContradictionsHost) el.apparentContradictionsHost.innerHTML = '';
+    if (el.tensionsHost) el.tensionsHost.innerHTML = '';
+    if (el.suspectsHost) el.suspectsHost.innerHTML = '';
+    if (el.openFlagsHost) el.openFlagsHost.innerHTML = '';
+    if (el.correctionsHost) el.correctionsHost.innerHTML = '';
     setError('');
     STAGES.forEach((s) => setPipeState(s, 'idle', 'Idle', defaultStageMeta(s)));
     el.runStagesBody.innerHTML = '<tr><td colspan="5" class="muted-cell">No pipeline stages executed in this session.</td></tr>';
@@ -679,31 +724,43 @@
   }
 
   function renderSuspectCards(susp, elims, disps) {
-    el.suspectsHost.innerHTML = (susp || []).map((s) => {
+    const detCards = state.stageResults.verdict?.suspectCards || state.parsed?.suspectCards || [];
+    const list = (Array.isArray(susp) && susp.length) ? susp : detCards;
+    el.suspectsHost.innerHTML = (list || []).map((s) => {
       const dMatch = (disps || []).find((d) => String(d.name || '').toLowerCase() === String(s.name || '').toLowerCase());
       const eMatch = (elims || []).find((e) => String(e.name || '').toLowerCase() === String(s.name || '').toLowerCase());
-      const disp = dMatch?.disposition || eMatch?.disposition || 'INSUFFICIENT_DATA';
-      const badgeCls = disp === 'CLEARED' ? 'cleared' : (disp === 'ACTIVE_SUSPECT' ? 'active' : 'insufficient');
-      const badgeText = disp === 'CLEARED' ? 'CLEARED · POSITIVE EVIDENCE' : (disp === 'ACTIVE_SUSPECT' ? 'ACTIVE SUSPECT · CONVERGENT LINKS' : 'INSUFFICIENT DATA · NOT CLEARED');
-      const clearNote = dMatch?.clearanceEvidence || eMatch?.weakeningNote || 'Absence of evidence is not positive clearance.';
+      const cMatch = (detCards || []).find((c) => String(c.name || '').toLowerCase() === String(s.name || '').toLowerCase());
+      const rawGrade = String(eMatch?.grade || cMatch?.clearanceGrade || (dMatch?.disposition === 'CLEARED' ? 'cleared' : (dMatch?.disposition === 'ACTIVE_SUSPECT' ? 'not cleared' : 'indeterminate'))).toLowerCase();
+      const grade = ['cleared', 'probably cleared', 'not cleared', 'indeterminate'].includes(rawGrade) ? rawGrade : 'indeterminate';
+      const badgeCls = grade === 'cleared' ? 'cleared' : (grade === 'probably cleared' ? 'probably-cleared' : (grade === 'not cleared' ? 'active' : 'insufficient'));
+      const badgeText = grade.toUpperCase();
+      const clkStat = safeStr(eMatch?.clockStatus || cMatch?.clockStatus, 'not provided');
+      const clearNote = safeStr(dMatch?.clearanceEvidence || eMatch?.weakeningNote || cMatch?.clearanceBasis, 'Absence of positive clearance is not elimination.');
+      const evIds = (eMatch?.evidenceIds?.length ? eMatch.evidenceIds : (dMatch?.evidenceIds?.length ? dMatch.evidenceIds : s.evidenceIds)) || [];
+      const spIds = (eMatch?.spanIds?.length ? eMatch.spanIds : (dMatch?.spanIds?.length ? dMatch.spanIds : s.spanIds)) || [];
+      const supTxt = safeStr(s.supportingEvidence || s.supporting || cMatch?.supporting, 'None established in submitted records.');
+      const weakTxt = safeStr(s.weakeningEvidence || s.weakening || cMatch?.weakening, clearNote);
+      const circTxt = safeStr(s.circumstantialEvidence || s.circumstantial || cMatch?.circumstantial, 'None stated.');
+      const unkTxt = safeStr(s.unknowns || s.unknown || cMatch?.unknown, 'Full verification pending independent records.');
+      const chgTxt = safeStr(s.whatWouldChangeAssessment || eMatch?.whatWouldChange || cMatch?.whatWouldChange, 'Independent calibrated telemetry confirming physical location.');
       return `
       <article class="suspect-record">
         <div class="suspect-head">
           <div class="suspect-id-wrap">
             <span class="monogram-stamp">${esc(initials(s.name))}</span>
             <div>
-              <h3>${esc(s.name)} <span class="elim-badge ${badgeCls}">${esc(badgeText)}</span></h3>
-              <div class="mono-sm">${esc(s.role)}</div>
+              <h3>${esc(safeStr(s.name))} <span class="elim-badge ${badgeCls}">${esc(badgeText)}</span> <span class="clock-pill ${clockClass(clkStat)}">Clock: ${esc(clkStat)}</span></h3>
+              <div class="mono-sm">${esc(safeStr(s.role || s.code, 'Subject in record'))}</div>
             </div>
           </div>
-          <div>${citeChipsHtml(dMatch?.evidenceIds || s.evidenceIds, dMatch?.spanIds || s.spanIds)}</div>
+          <div>${citeChipsHtml(evIds, spIds)}</div>
         </div>
         <div class="suspect-buckets">
-          <div class="bucket-box"><h4>Supporting evidence</h4>${esc(s.supportingEvidence)}</div>
-          <div class="bucket-box"><h4>Weakening &amp; Positive Clearance Basis</h4>${esc(s.weakeningEvidence)}<br/><span class="mono-sm">${esc(clearNote)}</span></div>
-          <div class="bucket-box"><h4>Circumstantial evidence</h4>${esc(s.circumstantialEvidence)}</div>
-          <div class="bucket-box"><h4>Unknowns</h4>${esc(s.unknowns)}</div>
-          ${s.whatWouldChangeAssessment ? `<div class="bucket-box full"><h4>What would change assessment</h4>${esc(s.whatWouldChangeAssessment)}</div>` : ''}
+          <div class="bucket-box"><h4>Supporting evidence</h4>${esc(supTxt)}</div>
+          <div class="bucket-box"><h4>Weakening &amp; Clearance Grade Basis</h4>${esc(weakTxt)}<br/><span class="mono-sm">Basis: ${esc(clearNote)}</span></div>
+          <div class="bucket-box"><h4>Circumstantial evidence</h4>${esc(circTxt)}</div>
+          <div class="bucket-box"><h4>Unknowns</h4>${esc(unkTxt)}</div>
+          <div class="bucket-box full"><h4>What would change clearance grade</h4>${esc(chgTxt)}</div>
         </div>
       </article>`;
     }).join('');
@@ -748,8 +805,8 @@
             <div><strong>Independent Corroboration (distinct systems &amp; custodians only):</strong> <code>${(ind.independentCorroborationIds || []).join(', ') || 'None'}</code></div>
             <div><strong>Provenance:</strong> Date: <code>${esc(r.collectionDate || 'not provided')}</code> · Method: <code>${esc(r.collectionMethod || 'not provided')}</code> · Custodian: <code>${esc(r.custodian || 'not provided')}</code></div>
             <div><strong>Chain-of-custody gaps:</strong> ${esc(r.chainOfCustodyGaps)}</div>
-            <div><strong>Stated in source:</strong> <span class="mono">${esc(r.statedInSource)}</span></div>
-            <div><strong>Inferred by Veritas:</strong> ${esc(r.inferredByVeritas)} ${r.autoRelabeled ? '<span class="relabel-tag">Auto-relabeled</span>' : ''}</div>
+            <div><strong>Stated in source:</strong> <span class="mono">${esc(safeStr(r.statedInSource))}</span></div>
+            <div><strong>Inferred by Veritas:</strong> ${esc(safeStr(r.inferredByVeritas, 'None'))}</div>
             <div style="margin-top:6px;">${citeChipsHtml([r.id], r.spanIds)}</div>
           </td>
         </tr>` : ''}`;
@@ -779,18 +836,22 @@
     setBinderCount('cnt-contradictions', `${cs.length}/${ts.length}`);
 
     el.strictContradictionsHost.innerHTML = cs.length
-      ? cs.map((c) => `
+      ? cs.map((c) => {
+        const innAlt = Array.isArray(c.innocentAlternatives) && c.innocentAlternatives.length ? c.innocentAlternatives.join('; ') : 'Innocent misremembering or non-inculpatory shared/authorized access.';
+        return `
         <div class="conflict-row">
           <div class="report-entry-head">
-            <strong>${esc(c.id)} · ${esc(c.title)} [${esc(c.type)}]</strong>
-            <span class="ep-tag ep-contradicted">× ${esc(c.isGenuine)} · Resolvable: ${c.resolvable ? 'Yes' : 'No'}</span>
+            <strong>${esc(safeStr(c.id))} · ${esc(safeStr(c.title))} [${esc(safeStr(c.type, 'Contradiction'))}]</strong>
+            <span class="ep-tag ep-contradicted">× ${esc(safeStr(c.isGenuine, 'Yes'))} · Resolvable: ${c.resolvable ? 'Yes' : 'No'}</span>
           </div>
           <div class="conflict-quotes">
-            <div class="stated-quote"><span class="block-cap">${esc(c.sourceA)} ${c.spanIdA ? `[${esc(c.spanIdA)}]` : ''}</span>${esc(c.claimA)}</div>
-            <div class="stated-quote"><span class="block-cap">${esc(c.sourceB)} ${c.spanIdB ? `[${esc(c.spanIdB)}]` : ''}</span>${esc(c.claimB)}</div>
+            <div class="stated-quote"><span class="block-cap">${esc(safeStr(c.sourceA))} ${c.spanIdA ? `[${esc(c.spanIdA)}]` : ''}</span>${esc(safeStr(c.claimA))}</div>
+            <div class="stated-quote"><span class="block-cap">${esc(safeStr(c.sourceB))} ${c.spanIdB ? `[${esc(c.spanIdB)}]` : ''}</span>${esc(safeStr(c.claimB))}</div>
           </div>
-          <div class="mono-sm">Remaining uncertainty: ${esc(c.whatRemainsUncertain)} ${citeChipsHtml(c.evidenceIds, [c.spanIdA, c.spanIdB].filter(Boolean))}</div>
-        </div>`).join('')
+          <div class="mono-sm" style="margin-bottom:4px;"><strong>Innocent alternatives:</strong> ${esc(innAlt)}</div>
+          <div class="mono-sm">Remaining uncertainty: ${esc(safeStr(c.whatRemainsUncertain))} ${citeChipsHtml(c.evidenceIds, [c.spanIdA, c.spanIdB].filter(Boolean))}</div>
+        </div>`;
+      }).join('')
       : '<div class="empty-note">No strict cross-source or multi-point contradictions detected.</div>';
 
     el.tensionsHost.innerHTML = ts.length
@@ -838,17 +899,37 @@
           <span class="mono-sm">Can rule out: ${esc((ia.canRuleOut || []).join(' '))}<br/>Cannot rule out: ${esc((ia.cannotRuleOut || []).join(' '))}</span>
         </div>`;
 
+      if (el.workedClockBox) {
+        const wLines = asArr(ia.workedLines?.length ? ia.workedLines : state.parsed?.workedClockLines);
+        const wwd = ia.withAndWithoutDrift || state.parsed?.withAndWithoutDrift || {};
+        const sWarn = asArr(ia.stabilityWarnings);
+        if (wLines.length || wwd.conclusionsWithoutCorrection || wwd.conclusionsWithCorrection) {
+          el.workedClockBox.classList.remove('hidden');
+          el.workedClockBox.innerHTML = `
+            <div class="v7-panel-head">
+              <h3 class="v7-panel-title">Worked Clock Corrections &amp; Drift Impact</h3>
+              <span class="clock-pill ${wLines.length ? 'clock-drift' : 'clock-verified'}">${wLines.length} worked device calculation(s)</span>
+            </div>
+            ${wLines.length ? wLines.map((w) => `<div class="v7-worked-line">${esc(safeStr(w.workedLine))}</div>`).join('') : '<div class="mono-sm">No measured clock offsets require numeric shift.</div>'}
+            <div class="v7-grid-2" style="margin-top:8px;">
+              <div class="v7-subcard"><div class="v7-subcard-lbl">Conclusion Without Correction</div>${esc(safeStr(wwd.conclusionsWithoutCorrection))}</div>
+              <div class="v7-subcard"><div class="v7-subcard-lbl">Conclusion With Correction</div>${esc(safeStr(wwd.conclusionsWithCorrection))}</div>
+            </div>
+            ${sWarn.length ? `<div class="mono-sm" style="margin-top:6px;"><strong>Drift-Stability Assumptions:</strong> ${esc(sWarn.join(' | '))}</div>` : ''}`;
+        }
+      }
+
       if (el.clockEngineTableWrap && Array.isArray(ia.intervals) && ia.intervals.length) {
         el.clockEngineTableWrap.classList.remove('hidden');
-        el.clockEngineTableWrap.innerHTML = `<table class="data-table"><thead><tr><th>Raw Time</th><th>Device / System</th><th>Correction</th><th>Corrected Interval</th><th>Calibration &amp; Timing</th><th>Event</th></tr></thead><tbody>` +
+        el.clockEngineTableWrap.innerHTML = `<table class="data-table"><thead><tr><th>Raw Time</th><th>Device / System</th><th>Correction</th><th>Corrected Interval</th><th>Clock Reliability &amp; Timing</th><th>Event</th></tr></thead><tbody>` +
           ia.intervals.map((iv) => `
             <tr>
-              <td class="mono">${esc(iv.rawTime || iv.time)}</td>
-              <td>${esc(iv.device || '—')}</td>
+              <td class="mono">${esc(safeStr(iv.rawTime || iv.time))}</td>
+              <td>${esc(safeStr(iv.device))}</td>
               <td class="mono">${iv.correctionSeconds > 0 ? `+${iv.correctionSeconds}s` : `${iv.correctionSeconds || 0}s`}</td>
-              <td class="mono-strong">${esc(iv.windowLabel)}</td>
-              <td class="mono-sm">${esc(iv.calibrationStatus || '—')} (${esc(iv.measurementTiming || '—')})</td>
-              <td>${esc(iv.event)}</td>
+              <td class="mono-strong">${esc(safeStr(iv.windowLabel))}</td>
+              <td class="mono-sm"><span class="clock-pill ${clockClass(iv.clockReliability)}">${esc(safeStr(iv.clockReliability, 'not provided'))}</span> (${esc(safeStr(iv.measurementTiming, 'standard'))})</td>
+              <td>${esc(safeStr(iv.event))}</td>
             </tr>`).join('') + `</tbody></table>`;
       }
     }
@@ -1026,7 +1107,95 @@
     el.tickCompleteness.textContent = tickScale(cal.evidenceCompleteness);
     el.tickAttribution.textContent = tickScale(cal.attributionCertainty);
     if (el.tickIntent) el.tickIntent.textContent = tickScale(cal.intentCertainty || lad.intentCertainty);
-    el.calibrationCriteriaNote.textContent = cal.calibrationCriteria || '';
+    el.calibrationCriteriaNote.textContent = safeStr(cal.calibrationCriteria, '');
+
+    const wr = v.whyRung || lad.whyRung;
+    if (el.whyRungBox && wr) {
+      el.whyRungBox.classList.remove('hidden');
+      const rNum = Number(wr.rung || activeRung);
+      const rTitle = rNum <= 1 ? 'Why Rung 1, Not Rung 2' : (rNum >= 5 ? 'Why Rung 5, Not Rung 4' : `Why Rung ${rNum}, Not Rung ${rNum + 1} or Rung ${rNum - 1}`);
+      const chainsH = asArr(wr.independentChains).map((c) => `<li>${esc(safeStr(c))}</li>`).join('') || '<li>No independent chains reached convergence.</li>';
+      const elimH = asArr(wr.eliminatedAlternatives).map((a) => `<li>${esc(safeStr(a))}</li>`).join('') || '<li>No alternative suspects positively eliminated.</li>';
+      const resH = asArr(wr.unexplainedResidue).map((r) => `<li>${esc(safeStr(r))}</li>`).join('') || '<li>None.</li>';
+      const assumpH = asArr(wr.loadBearingAssumptions).map((a) => `<li>${esc(safeStr(a))}</li>`).join('');
+      el.whyRungBox.innerHTML = `
+        <div class="v7-panel-head">
+          <h3 class="v7-panel-title">${esc(rTitle)}</h3>
+          <span class="clock-pill clock-drift">Tested-clock corrob: ${esc(String(cal.independentTestedCorroboratedCount ?? s5.renderedDossier?.header?.independentTestedCorroboratedCount ?? 0))}/${esc(String(cal.totalEvidenceCount ?? asArr(state.parsed?.sourceEvidenceItems).length))}</span>
+        </div>
+        <p class="prose-block" style="margin-bottom:8px;">${esc(safeStr(wr.whyThisRung))}</p>
+        <div class="v7-grid-2">
+          <div class="v7-subcard"><div class="v7-subcard-lbl">Why Not Higher</div>${esc(safeStr(wr.whyNotHigher))}</div>
+          <div class="v7-subcard"><div class="v7-subcard-lbl">Why Not Lower</div>${esc(safeStr(wr.whyNotLower))}</div>
+          <div class="v7-subcard"><div class="v7-subcard-lbl">Independent Chains (Strength &amp; Weakness)</div><ul class="citing-list">${chainsH}</ul></div>
+          <div class="v7-subcard"><div class="v7-subcard-lbl">Eliminated Alternatives (Named Evidence)</div><ul class="citing-list">${elimH}</ul></div>
+          <div class="v7-subcard"><div class="v7-subcard-lbl">Unexplained Residue</div><ul class="citing-list">${resH}</ul></div>
+          <div class="v7-subcard"><div class="v7-subcard-lbl">What Would Move the Rung</div>${esc(safeStr(wr.whatWouldMoveRung))}${assumpH ? `<div class="v7-subcard-lbl" style="margin-top:6px;">Load-Bearing Assumptions</div><ul class="citing-list">${assumpH}</ul>` : ''}</div>
+        </div>`;
+    }
+
+    const fiveQ = s5.fiveQuestions || v.fiveQuestions || s5.renderedDossier?.separateDeterminations || state.parsed?.fiveQuestions;
+    if (el.separateDetBox && fiveQ) {
+      el.separateDetBox.classList.remove('hidden');
+      const cards5 = [
+        ['What Physically Happened', fiveQ.whatHappened],
+        ['Act / Attribution', fiveQ.act || fiveQ.actorAttribution],
+        ['Intent / Motive', fiveQ.intent || fiveQ.intentAndMotive],
+        ['Cause of Death', fiveQ.causeOfDeath],
+        ['Manner of Death', fiveQ.mannerOfDeath]
+      ];
+      el.separateDetBox.innerHTML = `
+        <div class="v7-panel-head"><h3 class="v7-panel-title">Separate Determinations (Independent Confidences)</h3></div>
+        <div class="v7-grid-5">
+          ${cards5.map(([lbl, obj]) => `
+            <div class="v7-subcard">
+              <div class="v7-subcard-lbl">${esc(lbl)}</div>
+              <div class="mono-sm" style="margin-bottom:4px;"><span class="clock-pill clock-drift">Conf: ${esc(safeStr(obj?.confidence, 'Pending'))}</span></div>
+              <div>${esc(safeStr(obj?.answer))}</div>
+            </div>`).join('')}
+        </div>`;
+    }
+
+    const rebs = asArr(s5.alternativeRebuttals?.length ? s5.alternativeRebuttals : (v.alternativeRebuttals?.length ? v.alternativeRebuttals : state.parsed?.alternativeRebuttals));
+    if (el.altRebuttalsBox && rebs.length) {
+      el.altRebuttalsBox.classList.remove('hidden');
+      el.altRebuttalsBox.innerHTML = `
+        <div class="v7-panel-head"><h3 class="v7-panel-title">Alternative Explanations &amp; Evidence-Backed Rebuttals</h3></div>
+        <div class="v7-grid-2">
+          ${rebs.map((r) => `
+            <div class="v7-subcard">
+              <div class="v7-subcard-lbl">${esc(safeStr(r.alternative))}</div>
+              <div class="mono-sm" style="margin-bottom:4px;"><strong>${esc(safeStr(r.stance))}</strong> ${citeChipsHtml(asArr(r.evidenceIds), asArr(r.spanIds))}</div>
+              <div>${esc(safeStr(r.rationale))}</div>
+            </div>`).join('')}
+        </div>`;
+    }
+
+    const missEv = asArr(s5.missingEvidence?.length ? s5.missingEvidence : (v.missingEvidence?.length ? v.missingEvidence : state.parsed?.missingEvidence));
+    if (el.missingEvidenceBox && missEv.length) {
+      el.missingEvidenceBox.classList.remove('hidden');
+      el.missingEvidenceBox.innerHTML = `
+        <div class="v7-panel-head"><h3 class="v7-panel-title">Missing Evidence &amp; Rung-Impact Register</h3></div>
+        <div class="table-wrap"><table class="data-table"><thead><tr><th>Category</th><th>Missing Item</th><th>What It Would Resolve</th><th>Could Change Rung</th></tr></thead><tbody>
+          ${missEv.map((m) => `
+            <tr>
+              <td class="mono">${esc(safeStr(m.category))}</td>
+              <td>${esc(safeStr(m.item))} ${citeChipsHtml(asArr(m.evidenceIds), [])}</td>
+              <td>${esc(safeStr(m.whatItResolves))}</td>
+              <td><span class="clock-pill ${m.couldChangeRung ? 'clock-untested' : 'clock-missing'}">${m.couldChangeRung ? 'YES' : 'NO'}</span><div class="mono-sm">${esc(safeStr(m.rungImpactNote, ''))}</div></td>
+            </tr>`).join('')}
+        </tbody></table></div>`;
+    }
+
+    const injList = asArr(s5.injectionFindings?.length ? s5.injectionFindings : (v.injectionFindings?.length ? v.injectionFindings : state.parsed?.injectionFindings));
+    if (el.injectionFindingsBox) {
+      el.injectionFindingsBox.classList.remove('hidden');
+      el.injectionFindingsBox.innerHTML = `
+        <div class="v7-panel-head"><h3 class="v7-panel-title">Prompt-Injection Detection, Exclusion &amp; Non-Omission Check</h3></div>
+        ${injList.length
+          ? injList.map((inf) => `<div class="v7-worked-line">${esc(safeStr(inf.factualStatement))}</div>`).join('')
+          : '<div class="mono-sm">No instruction-like injection text detected inside submitted case documents.</div>'}`;
+    }
 
     // Refresh Suspect cards with Stage 5 positive elimination dispositions
     if (state.dossier.extract?.suspectProfiles) {
@@ -1100,8 +1269,8 @@
                 ${esc(it.stated)}
               </div>
               <div class="inferred-margin">
-                <span class="block-cap">Inferred by Veritas ${it.autoRelabeled ? '<span class="relabel-tag">Auto-relabeled</span>' : ''}</span>
-                ${esc(it.inferred)}
+                <span class="block-cap">Inferred by Veritas</span>
+                ${esc(safeStr(it.inferred, 'None'))}
               </div>
             </div>
             ${it.missing ? `<div class="missing-reason">Limitation / Missing: ${esc(it.missing)}</div>` : ''}
@@ -1154,18 +1323,18 @@
     const totalCost = STAGES.reduce((acc, st) => acc + (state.stageResults[st]?.estimatedCostUsd || 0), 0);
 
     el.validationSummaryBody.innerHTML = `
-      <tr><td>Gated validation status</td><td class="mono-strong">${esc(s5.validationStatus)}</td></tr>
-      <tr><td>Prompt version, Seed &amp; Domain</td><td class="mono">${esc(s5.promptVersion || 'v6.0-typed')} · Seed: ${esc(s5.seed || 42)} · Domain: ${esc(s5.domainAdapter?.label || 'Auto')} · Subject: ${esc(s5.subjectType || 'fictional')}</td></tr>
-      <tr><td>Adversary model (Stage 4)</td><td class="mono">${esc(state.stageResults.audit?.model)} (distinct=${Boolean(state.stageResults.audit?.distinctAdversarialModel)})</td></tr>
-      <tr><td>Verdict &amp; Re-audit models (Stage 5)</td><td class="mono">${esc(s5.model)} / Re-audit: ${esc(s5.reAuditModel)} (Repair rounds: ${s5.repairRounds} · Corrections: ${s5.correctionCount || 0})</td></tr>
-      <tr><td>Pipeline usage telemetry</td><td class="mono">Est. tokens: ${totalToks.toLocaleString()} · Est. cost: ${'$' + totalCost.toFixed(5)} · Injections blocked: ${(state.parsed?.injectionWarnings || []).length}</td></tr>
-      <tr><td>Audited artifact SHA-256</td><td class="mono">${esc(s5.auditedArtifactHash)}</td></tr>
-      <tr><td>Shipped artifact SHA-256</td><td class="mono">${esc(s5.shippedArtifactHash)} (Match: ${Boolean(s5.hashMatched)})</td></tr>
+      <tr><td>Gated validation status</td><td class="mono-strong">${esc(safeStr(s5.validationStatus))}</td></tr>
+      <tr><td>Prompt version, Seed &amp; Domain</td><td class="mono">${esc(safeStr(s5.promptVersion, 'v7.0-typed'))} · Seed: ${esc(safeStr(s5.seed, 42))} · Domain: ${esc(safeStr(s5.domainAdapter?.label, 'Generic'))} · Subject: ${esc(safeStr(s5.subjectType, 'fictional'))}</td></tr>
+      <tr><td>Per-Role Pipeline Models</td><td class="mono">Extract: ${esc(safeStr(state.stageResults.extract?.model))} | CrossExam: ${esc(safeStr(state.stageResults.crossexamine?.model))} | LinkMap: ${esc(safeStr(state.stageResults.linkmap?.model))} | Audit: ${esc(safeStr(state.stageResults.audit?.model))} (distinct=${Boolean(state.stageResults.audit?.distinctAdversarialModel)})</td></tr>
+      <tr><td>Verdict &amp; Re-audit models (Stage 5)</td><td class="mono">${esc(safeStr(s5.model))} / Re-audit: ${esc(safeStr(s5.reAuditModel))} (Repair rounds: ${s5.repairRounds || 0} · Corrections: ${s5.correctionCount || 0})</td></tr>
+      <tr><td>Pipeline usage telemetry</td><td class="mono">Est. tokens: ${totalToks.toLocaleString()} · Est. cost: ${'$' + totalCost.toFixed(5)} · Injections detected &amp; excluded: ${(state.parsed?.injectionWarnings || []).length}</td></tr>
+      <tr><td>Audited artifact SHA-256</td><td class="mono">${esc(safeStr(s5.auditedArtifactHash))}</td></tr>
+      <tr><td>Shipped artifact SHA-256</td><td class="mono">${esc(safeStr(s5.shippedArtifactHash))} (Match: ${Boolean(s5.hashMatched)})</td></tr>
     `;
 
     if (el.redTeamCaseBox) {
       if (au.redTeamAlternativeCase) {
-        el.redTeamCaseBox.innerHTML = `<strong>Red-Team Alternative Case (Stage 4 Adversary):</strong> ${esc(au.redTeamAlternativeCase)}`;
+        el.redTeamCaseBox.innerHTML = `<strong>Red-Team Alternative Case (Stage 4 Adversary):</strong> ${esc(safeStr(au.redTeamAlternativeCase))}`;
         el.redTeamCaseBox.classList.remove('hidden');
       } else {
         el.redTeamCaseBox.classList.add('hidden');
@@ -1173,11 +1342,16 @@
     }
 
     const flags = [];
-    (s5.openAuditFlags || []).forEach((f) => flags.push({ kind: 'OPEN RE-AUDIT FLAG', text: f }));
-    (s5.validation?.violations || []).forEach((v) => flags.push({ kind: 'VALIDATOR VIOLATION', text: v }));
-    (au.upgradedWordingFlags || []).forEach((u) => flags.push({ kind: 'UPGRADED WORDING', text: `"${u.draftPhrase}" vs source "${u.sourceWording}" -> ${u.correction}`, ids: u.evidenceIds }));
-    (au.unsupportedOrderingFlags || []).forEach((o) => flags.push({ kind: 'UNSUPPORTED ORDERING', text: `${o.assertedOrder}: ${o.whyUnsupported}`, ids: o.evidenceIds }));
-    (au.safeguardFlags || []).forEach((sf) => flags.push({ kind: `SAFEGUARD: ${sf.rule}`, text: `${sf.flaggedReasoning} — ${sf.whyUnsupported}` }));
+    asArr(s5.openAuditFlags).forEach((f) => flags.push({ kind: 'OPEN RE-AUDIT FLAG', text: safeStr(f, 'Unspecified flag') }));
+    asArr(s5.validation?.violations).forEach((v) => flags.push({ kind: 'VALIDATOR VIOLATION', text: safeStr(v, 'Unspecified violation') }));
+    asArr(au.upgradedWordingFlags).forEach((u) => {
+      const dp = safeStr(u.draftPhrase || u.phrase || u.claim, 'draft wording');
+      const sw = safeStr(u.sourceWording || u.source || u.evidence, 'source phrasing');
+      const corr = safeStr(u.correction || u.fix, 'use cautious source phrasing');
+      flags.push({ kind: 'UPGRADED WORDING', text: `"${dp}" vs source "${sw}" -> ${corr}`, ids: asArr(u.evidenceIds) });
+    });
+    asArr(au.unsupportedOrderingFlags).forEach((o) => flags.push({ kind: 'UNSUPPORTED ORDERING', text: `${safeStr(o.assertedOrder, 'Order claim')}: ${safeStr(o.whyUnsupported, 'Clock caveat')}`, ids: asArr(o.evidenceIds) }));
+    asArr(au.safeguardFlags).forEach((sf) => flags.push({ kind: `SAFEGUARD: ${safeStr(sf.rule, 'Safeguard')}`, text: `${safeStr(sf.flaggedReasoning)} — ${safeStr(sf.whyUnsupported)}` }));
 
     setBinderCount('cnt-validation', flags.length);
 
@@ -1339,8 +1513,11 @@
     const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
     let content = '', mime = 'text/plain;charset=utf-8', ext = 'txt';
     if (kind === 'json') {
-      content = JSON.stringify({ meta: { title, sourceHash: state.parsed?.sourceHash, validationStatus: s5.validationStatus, shippedArtifactHash: s5.shippedArtifactHash }, stageResults: state.stageResults }, null, 2);
+      content = JSON.stringify(s5.renderedDossier || { meta: { title, sourceHash: state.parsed?.sourceHash, validationStatus: s5.validationStatus, shippedArtifactHash: s5.shippedArtifactHash }, stageResults: state.stageResults }, null, 2);
       mime = 'application/json;charset=utf-8'; ext = 'json';
+    } else if (s5.renderedMarkdown) {
+      content = s5.renderedMarkdown;
+      mime = 'text/markdown;charset=utf-8'; ext = 'md';
     } else {
       const v = s5.data;
       const lines = [

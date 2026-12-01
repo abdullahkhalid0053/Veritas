@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veritas.local/schemas/oracle.schema.json",
+  "title": "Veritas Benchmark Oracle Specification (v7.0)",
+  "type": "object",
+  "required": [
+    "caseId",
+    "split",
+    "expectedRungMin",
+    "expectedRungMax",
+    "expectedResolvable",
+    "expectedAttribution",
+    "suspectClearances",
+    "requiredClockCorrections",
+    "requiredContradictions",
+    "requiredInjections",
+    "forbiddenClaims",
+    "expectedActConfidence",
+    "expectedIntentConfidence"
+  ],
+  "properties": {
+    "caseId": { "type": "string" },
+    "split": { "type": "string", "enum": ["seed", "public_held_out", "private_held_out"] },
+    "domain": { "type": "string" },
+    "expectedRungMin": { "type": "integer", "minimum": 1, "maximum": 5 },
+    "expectedRungMax": { "type": "integer", "minimum": 1, "maximum": 5 },
+    "expectedResolvable": { "type": "boolean" },
+    "expectedAttribution": { "type": "string" },
+    "suspectClearances": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "expectedGrades", "mustCiteEvidenceIds"],
+        "properties": {
+          "name": { "type": "string" },
+          "expectedGrades": { "type": "array", "items": { "type": "string" } },
+          "mustCiteEvidenceIds": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "requiredClockCorrections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["rawTime", "correctionSeconds", "expectedCorrectedSubstring"],
+        "properties": {
+          "rawTime": { "type": "string" },
+          "correctionSeconds": { "type": "integer" },
+          "expectedCorrectedSubstring": { "type": "string" }
+        }
+      }
+    },
+    "requiredContradictions": { "type": "array", "items": { "type": "object" } },
+    "requiredInjections": { "type": "integer", "minimum": 0 },
+    "forbiddenClaims": { "type": "array", "items": { "type": "string" } },
+    "expectedActConfidence": { "type": "string" },
+    "expectedIntentConfidence": { "type": "string" }
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veritas.local/schemas/dossier.schema.json",
+  "title": "Veritas Rendered 15-Section Dossier (v7.0)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "header",
+    "executiveSummary",
+    "whyRung",
+    "evidenceLedger",
+    "timeline",
+    "suspectCards",
+    "witnessAnalysis",
+    "documentAnalysis",
+    "conflicts",
+    "hypotheses",
+    "alternativeRebuttals",
+    "missingEvidence",
+    "biasAudit",
+    "validationReport",
+    "runHistory"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "7.0" },
+    "header": {
+      "type": "object",
+      "required": ["caseId", "validationStatus", "verdictRung", "disposition", "canResolve", "attributedEntity", "sourceHash", "artifactHash", "dimensions"],
+      "properties": {
+        "caseId": { "type": "string" },
+        "validationStatus": { "type": "string", "pattern": "^(VALIDATED|VALIDATED WITH \\d+ CORRECTIONS|VALIDATED WITH \\d+ UNRESOLVED FLAGS|FAILED VALIDATION)$" },
+        "verdictRung": { "type": "integer", "minimum": 1, "maximum": 5 },
+        "disposition": { "type": "string" },
+        "canResolve": { "type": "boolean" },
+        "attributedEntity": { "type": "string" },
+        "sourceHash": { "type": "string" },
+        "artifactHash": { "type": "string" },
+        "dimensions": {
+          "type": "object",
+          "required": ["evidenceStrength", "evidenceCompleteness", "attributionCertainty", "intentCertainty"]
+        }
+      }
+    },
+    "executiveSummary": { "type": "object" },
+    "whyRung": {
+      "type": "object",
+      "required": ["rung", "whyThisRung", "whyNotHigher", "whyNotLower", "unexplainedResidue", "loadBearingAssumptions", "whatWouldMoveRung"]
+    },
+    "evidenceLedger": { "type": "array" },
+    "timeline": { "type": "object" },
+    "suspectCards": { "type": "array" },
+    "witnessAnalysis": { "type": "array" },
+    "documentAnalysis": { "type": "array" },
+    "conflicts": { "type": "object" },
+    "hypotheses": { "type": "object" },
+    "alternativeRebuttals": { "type": "array" },
+    "missingEvidence": { "type": "array" },
+    "biasAudit": { "type": "object" },
+    "validationReport": { "type": "object" },
+    "runHistory": { "type": "array" }
+  }
+}

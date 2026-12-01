@@ -1,0 +1,153 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://veritas.local/schemas/case-model.schema.json",
+  "title": "Veritas Canonical Typed Case Model (v7.0)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "caseId",
+    "domainAdapter",
+    "sources",
+    "spans",
+    "entities",
+    "events",
+    "claims",
+    "quarantinedClaims",
+    "evidence",
+    "relations",
+    "timeEngine",
+    "identityChains",
+    "eliminations",
+    "conflicts",
+    "hypotheses",
+    "alternativeRebuttals"
+  ],
+  "properties": {
+    "schemaVersion": { "type": "string", "const": "7.0" },
+    "caseId": { "type": "string" },
+    "domainAdapter": {
+      "type": "object",
+      "required": ["id", "label", "isGenericFallback"],
+      "properties": {
+        "id": { "type": "string" },
+        "label": { "type": "string" },
+        "isGenericFallback": { "type": "boolean" },
+        "cautionNote": { "type": "string" }
+      }
+    },
+    "sources": { "type": "array" },
+    "spans": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "recordTitle", "text"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^SP-\\d{3,}$" },
+          "recordTitle": { "type": "string" },
+          "text": { "type": "string" },
+          "relatedEvidenceId": { "type": "string" }
+        }
+      }
+    },
+    "entities": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "category", "spanIds"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^ENT-\\d{3,}$" },
+          "name": { "type": "string" },
+          "category": { "type": "string" },
+          "spanIds": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "events": { "type": "array" },
+    "claims": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["claimId", "type", "status", "text", "sourceSpanIds", "dependencyClaimIds"],
+        "properties": {
+          "claimId": { "type": "string" },
+          "type": { "type": "string", "enum": ["fact", "reported_claim", "inference", "assumption", "unknown"] },
+          "status": { "type": "string", "enum": ["proposed", "verified", "challenged", "rejected"] },
+          "text": { "type": "string" },
+          "sourceSpanIds": { "type": "array", "items": { "type": "string" } },
+          "dependencyClaimIds": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "quarantinedClaims": { "type": "array" },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id", "provenance", "integrity", "chainOfCustody", "clockReliability",
+          "systemIndependenceGroup", "custodianIndependenceGroup",
+          "independentCorroborationCount", "independentCorroborationIds", "verificationCriteria"
+        ],
+        "properties": {
+          "id": { "type": "string" },
+          "provenance": { "type": "string" },
+          "integrity": { "type": "string" },
+          "chainOfCustody": { "type": "string" },
+          "clockReliability": { "type": "string", "enum": ["verified", "measured-drift", "untested", "not provided"] },
+          "systemIndependenceGroup": { "type": "string" },
+          "custodianIndependenceGroup": { "type": "string" },
+          "independentCorroborationCount": { "type": "integer", "minimum": 0 },
+          "independentCorroborationIds": { "type": "array", "items": { "type": "string" } },
+          "verificationCriteria": { "type": "string" }
+        }
+      }
+    },
+    "relations": { "type": "array" },
+    "timeEngine": {
+      "type": "object",
+      "required": ["workedLines", "crossSourceConvergences", "apparentContradictionsResolved", "withAndWithoutDrift"],
+      "properties": {
+        "workedLines": { "type": "array", "items": { "type": "object" } },
+        "crossSourceConvergences": { "type": "array" },
+        "apparentContradictionsResolved": { "type": "array" },
+        "withAndWithoutDrift": { "type": "object" }
+      }
+    },
+    "identityChains": { "type": "array" },
+    "eliminations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "grade", "evidenceIds", "spanIds", "clockStatus", "independenceNote"],
+        "properties": {
+          "name": { "type": "string" },
+          "grade": { "type": "string", "enum": ["cleared", "probably cleared", "not cleared", "indeterminate"] },
+          "evidenceIds": { "type": "array", "items": { "type": "string" } },
+          "spanIds": { "type": "array", "items": { "type": "string" } },
+          "clockStatus": { "type": "string" },
+          "independenceNote": { "type": "string" }
+        }
+      }
+    },
+    "conflicts": {
+      "type": "object",
+      "required": ["contradictions", "tensions", "apparentContradictions"],
+      "properties": {
+        "contradictions": { "type": "array" },
+        "tensions": { "type": "array" },
+        "apparentContradictions": { "type": "array" }
+      }
+    },
+    "hypotheses": {
+      "type": "object",
+      "required": ["fiveQuestions"],
+      "properties": {
+        "fiveQuestions": {
+          "type": "object",
+          "required": ["whatHappened", "causeOfDeath", "mannerOfDeath", "actorAttribution", "intentAndMotive"]
+        }
+      }
+    },
+    "alternativeRebuttals": { "type": "array" }
+  }
+}

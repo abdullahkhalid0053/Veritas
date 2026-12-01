@@ -7,23 +7,32 @@ $ErrorActionPreference = 'Stop'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 [Net.ServicePointManager]::DefaultConnectionLimit = 32
 [Net.ServicePointManager]::Expect100Continue = $false
-$PROMPT_VERSION = 'v6.0-typed'
+$PROMPT_VERSION = 'v7.0-typed'
 $PIPELINE_SEED = 42
 
 $RootDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PublicDir = Join-Path $RootDir 'public'
 $DataDir = Join-Path $RootDir 'data'
+$RunsDir = Join-Path $DataDir 'runs'
+New-Item -ItemType Directory -Force -Path $RunsDir | Out-Null
 $EnvPath = Join-Path $RootDir '.env'
 
 . (Join-Path $RootDir 'validators.ps1')
 . (Join-Path $RootDir 'engines.ps1')
+. (Join-Path $RootDir 'renderers.ps1')
 
 # Load .env strictly server-side; never expose API keys to clients or logs
 $Config = @{
-    GEMINI_API_KEY           = $env:GEMINI_API_KEY
-    GCP_PROJECT_ID           = $env:GCP_PROJECT_ID
-    GEMINI_MODEL             = $env:GEMINI_MODEL
-    GEMINI_ADVERSARIAL_MODEL = $env:GEMINI_ADVERSARIAL_MODEL
+    GEMINI_API_KEY              = $env:GEMINI_API_KEY
+    GCP_PROJECT_ID              = $env:GCP_PROJECT_ID
+    GEMINI_MODEL                = $env:GEMINI_MODEL
+    GEMINI_ADVERSARIAL_MODEL    = $env:GEMINI_ADVERSARIAL_MODEL
+    VERITAS_MODEL_EXTRACT       = $env:VERITAS_MODEL_EXTRACT
+    VERITAS_MODEL_CROSSEXAMINE  = $env:VERITAS_MODEL_CROSSEXAMINE
+    VERITAS_MODEL_LINKMAP       = $env:VERITAS_MODEL_LINKMAP
+    VERITAS_MODEL_AUDIT         = $env:VERITAS_MODEL_AUDIT
+    VERITAS_MODEL_VERDICT       = $env:VERITAS_MODEL_VERDICT
+    VERITAS_MODEL_REAUDIT       = $env:VERITAS_MODEL_REAUDIT
 }
 
 if (Test-Path $EnvPath) {
@@ -44,19 +53,19 @@ $ProjectId = if ($Config['GCP_PROJECT_ID']) { $Config['GCP_PROJECT_ID'] } else {
 
 $ExtractorModelCandidates = New-Object System.Collections.Generic.List[string]
 if ($Config['GEMINI_MODEL']) { $ExtractorModelCandidates.Add($Config['GEMINI_MODEL']) }
-foreach ($m in @('gemini-flash-lite-latest', 'gemini-3.5-flash-lite', 'gemini-flash-latest')) {
+foreach ($m in @('gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-3-flash-preview')) {
     if (-not $ExtractorModelCandidates.Contains($m)) { $ExtractorModelCandidates.Add($m) }
 }
 
 $AnalystModelCandidates = New-Object System.Collections.Generic.List[string]
 if ($Config['GEMINI_ANALYST_MODEL']) { $AnalystModelCandidates.Add($Config['GEMINI_ANALYST_MODEL']) }
-foreach ($m in @('gemini-flash-latest', 'gemini-flash-lite-latest')) {
+foreach ($m in @('gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest')) {
     if (-not $AnalystModelCandidates.Contains($m)) { $AnalystModelCandidates.Add($m) }
 }
 
 $StrongModelCandidates = New-Object System.Collections.Generic.List[string]
 if ($Config['GEMINI_ADVERSARIAL_MODEL']) { $StrongModelCandidates.Add($Config['GEMINI_ADVERSARIAL_MODEL']) }
-foreach ($m in @('gemini-3-flash-preview', 'gemini-3.1-pro-preview', 'gemini-pro-latest', 'gemini-flash-latest', 'gemini-flash-lite-latest')) {
+foreach ($m in @('gemini-3-flash-preview', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-pro-latest', 'gemini-flash-lite-latest')) {
     if (-not $StrongModelCandidates.Contains($m)) { $StrongModelCandidates.Add($m) }
 }
 
@@ -111,6 +120,36 @@ function Strip-JsonFences {
     return $clean.Trim()
 }
 
+function Get-RoleModelChain {
+    param([string]$Role, [string]$PreferredModel = '', [string]$AvoidModel = '')
+    $envKeyMap = @{
+        'extract'      = 'VERITAS_MODEL_EXTRACT'
+        'crossexamine' = 'VERITAS_MODEL_CROSSEXAMINE'
+        'linkmap'      = 'VERITAS_MODEL_LINKMAP'
+        'audit'        = 'VERITAS_MODEL_AUDIT'
+        'verdict'      = 'VERITAS_MODEL_VERDICT'
+        'reaudit'      = 'VERITAS_MODEL_REAUDIT'
+    }
+    $base = if ($Role -in @('audit', 'verdict', 'reaudit')) {
+        $StrongModelCandidates.ToArray()
+    } elseif ($Role -in @('crossexamine', 'linkmap')) {
+        $AnalystModelCandidates.ToArray()
+    } else {
+        $ExtractorModelCandidates.ToArray()
+    }
+    $out = New-Object System.Collections.Generic.List[string]
+    if ($PreferredModel -and $PreferredModel -ne $AvoidModel) { $out.Add($PreferredModel) }
+    $ek = $envKeyMap[$Role]
+    if ($ek -and $Config[$ek] -and $Config[$ek] -ne $AvoidModel -and -not $out.Contains($Config[$ek])) {
+        $out.Add($Config[$ek])
+    }
+    foreach ($m in $base) {
+        if ($m -ne $AvoidModel -and -not $out.Contains($m)) { $out.Add($m) }
+    }
+    if ($AvoidModel -and -not $out.Contains($AvoidModel)) { $out.Add($AvoidModel) }
+    return $out.ToArray()
+}
+
 function Invoke-Gemini {
     param(
         [string]$SystemPrompt,
@@ -136,135 +175,118 @@ function Invoke-Gemini {
         $modelsToTry.Add($AvoidModel)
     }
 
-    $genConfig = @{
-        temperature     = $Temperature
-        maxOutputTokens = 8192
-    }
-    if ($JsonMode) {
-        $genConfig['responseMimeType'] = 'application/json'
-    }
-
-    $payloadObj = @{
-        systemInstruction = @{
-            parts = @(
-                @{ text = $SystemPrompt }
-            )
-        }
-        contents = @(
-            @{
-                role  = 'user'
-                parts = @(
-                    @{ text = $UserPrompt }
-                )
-            }
-        )
-        generationConfig = $genConfig
-    }
-
-    $jsonBody = $payloadObj | ConvertTo-Json -Depth 15
-    $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes($jsonBody)
-
     $lastError = 'No Gemini model responded.'
     foreach ($model in $modelsToTry) {
         $uri = "https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent"
-        $sw = [System.Diagnostics.Stopwatch]::StartNew()
-        try {
-            $req = [System.Net.HttpWebRequest]::Create($uri)
-            $req.Method = 'POST'
-            $req.ContentType = 'application/json; charset=utf-8'
-            $req.Headers['x-goog-api-key'] = $ApiKey
-            $req.KeepAlive = $false
-            $req.Timeout = 55000
-            $req.ReadWriteTimeout = 55000
-            $req.ContentLength = $bodyBytes.Length
-
-            $reqStream = $req.GetRequestStream()
+        $maxAttempts = if ($JsonMode) { 3 } else { 2 }
+        $promptNow = $UserPrompt
+        for ($jTry = 1; $jTry -le $maxAttempts; $jTry++) {
+            $genConfig = @{ temperature = $Temperature; maxOutputTokens = 8192 }
+            if ($JsonMode) { $genConfig['responseMimeType'] = 'application/json' }
+            $payloadObj = @{
+                systemInstruction = @{ parts = @( @{ text = $SystemPrompt } ) }
+                contents          = @( @{ role = 'user'; parts = @( @{ text = $promptNow } ) } )
+                generationConfig  = $genConfig
+            }
+            $bodyBytes = [System.Text.Encoding]::UTF8.GetBytes(($payloadObj | ConvertTo-Json -Depth 15))
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
             try {
-                $reqStream.Write($bodyBytes, 0, $bodyBytes.Length)
-            } finally {
-                $reqStream.Close()
-            }
+                $req = [System.Net.HttpWebRequest]::Create($uri)
+                $req.Method = 'POST'
+                $req.ContentType = 'application/json; charset=utf-8'
+                $req.Headers['x-goog-api-key'] = $ApiKey
+                $req.KeepAlive = $false
+                $req.Timeout = 55000
+                $req.ReadWriteTimeout = 55000
+                $req.ContentLength = $bodyBytes.Length
 
-            $respText = ''
-            $resp = $req.GetResponse()
-            try {
-                $sr = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+                $reqStream = $req.GetRequestStream()
+                try { $reqStream.Write($bodyBytes, 0, $bodyBytes.Length) } finally { $reqStream.Close() }
+
+                $respText = ''
+                $resp = $req.GetResponse()
                 try {
-                    $respText = $sr.ReadToEnd()
-                } finally {
-                    $sr.Close()
+                    $sr = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+                    try { $respText = $sr.ReadToEnd() } finally { $sr.Close() }
+                } finally { $resp.Close() }
+                $sw.Stop()
+
+                $parsedResp = $respText | ConvertFrom-Json
+                $outText = ''
+                if ($parsedResp.candidates -and $parsedResp.candidates.Count -gt 0) {
+                    foreach ($p in $parsedResp.candidates[0].content.parts) {
+                        if ($p.text) { $outText += $p.text }
+                    }
                 }
-            } finally {
-                $resp.Close()
-            }
-            $sw.Stop()
-
-            $parsedResp = $respText | ConvertFrom-Json
-            $outText = ''
-            if ($parsedResp.candidates -and $parsedResp.candidates.Count -gt 0) {
-                foreach ($p in $parsedResp.candidates[0].content.parts) {
-                    if ($p.text) { $outText += $p.text }
+                if (-not $outText) {
+                    $lastError = "Empty response from $model"
+                    break
                 }
-            }
-            if (-not $outText) {
-                $lastError = "Empty response from $model"
-                continue
-            }
 
-            $inTok = [int][Math]::Ceiling(($SystemPrompt.Length + $UserPrompt.Length) / 4.0)
-            $outTok = [int][Math]::Ceiling($outText.Length / 4.0)
-            $estCost = [Math]::Round((($inTok * 0.15 + $outTok * 0.60) / 1000000.0), 6)
+                $inTok = [int][Math]::Ceiling(($SystemPrompt.Length + $promptNow.Length) / 4.0)
+                $outTok = [int][Math]::Ceiling($outText.Length / 4.0)
+                $estCost = [Math]::Round((($inTok * 0.15 + $outTok * 0.60) / 1000000.0), 6)
 
-            if ($JsonMode) {
-                $cleanJson = Strip-JsonFences -Text $outText
-                try {
-                    $dataObj = $cleanJson | ConvertFrom-Json
+                if ($JsonMode) {
+                    $cleanJson = Strip-JsonFences -Text $outText
+                    try {
+                        $dataObj = $cleanJson | ConvertFrom-Json
+                        return @{
+                            model            = $model
+                            latencyMs        = [int]$sw.ElapsedMilliseconds
+                            estimatedTokens  = ($inTok + $outTok)
+                            estimatedCostUsd = $estCost
+                            data             = $dataObj
+                        }
+                    } catch {
+                        $lastError = "Invalid JSON from ${model}: $($_.Exception.Message)"
+                        if ($jTry -lt $maxAttempts) {
+                            $promptNow = $UserPrompt + "`n`nSYSTEM FORMAT NOTICE: Your previous response failed JSON parsing ($($_.Exception.Message)). Return ONLY strict, valid JSON matching the exact schema with no trailing commas or markdown."
+                            continue
+                        }
+                        break
+                    }
+                } else {
                     return @{
                         model            = $model
                         latencyMs        = [int]$sw.ElapsedMilliseconds
                         estimatedTokens  = ($inTok + $outTok)
                         estimatedCostUsd = $estCost
-                        data             = $dataObj
+                        text             = $outText.Trim()
                     }
-                } catch {
-                    $lastError = "Invalid JSON from ${model}: $($_.Exception.Message)"
+                }
+            } catch [System.Net.WebException] {
+                $sw.Stop()
+                $statusCode = 0
+                $errDetail = $_.Exception.Message
+                if ($_.Exception.Response) {
+                    $httpResp = [System.Net.HttpWebResponse]$_.Exception.Response
+                    $statusCode = [int]$httpResp.StatusCode
+                    try {
+                        $esr = New-Object System.IO.StreamReader($httpResp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+                        $errDetail = $esr.ReadToEnd()
+                        $esr.Close()
+                    } catch {}
+                    $httpResp.Close()
+                }
+                $lastError = "Model $model failed (HTTP $statusCode): $errDetail"
+                if ($statusCode -in @(429, 503, 504) -and $jTry -eq 1) {
+                    Write-Host "[RETRY] $model hit HTTP $statusCode, retrying after 2s..." -ForegroundColor Yellow
+                    Start-Sleep -Milliseconds 2200
                     continue
                 }
-            } else {
-                return @{
-                    model            = $model
-                    latencyMs        = [int]$sw.ElapsedMilliseconds
-                    estimatedTokens  = ($inTok + $outTok)
-                    estimatedCostUsd = $estCost
-                    text             = $outText.Trim()
+                if ($statusCode -in @(0, 400, 404, 429, 500, 502, 503, 504)) {
+                    Write-Host "[FALLBACK] $model failed (HTTP $statusCode), trying next candidate..." -ForegroundColor Yellow
+                    Start-Sleep -Milliseconds 1000
+                    break
                 }
+                throw $lastError
+            } catch {
+                $sw.Stop()
+                $lastError = "Model $model error: $($_.Exception.Message)"
+                Start-Sleep -Milliseconds 800
+                break
             }
-        } catch [System.Net.WebException] {
-            $sw.Stop()
-            $statusCode = 0
-            $errDetail = $_.Exception.Message
-            if ($_.Exception.Response) {
-                $httpResp = [System.Net.HttpWebResponse]$_.Exception.Response
-                $statusCode = [int]$httpResp.StatusCode
-                try {
-                    $esr = New-Object System.IO.StreamReader($httpResp.GetResponseStream(), [System.Text.Encoding]::UTF8)
-                    $errDetail = $esr.ReadToEnd()
-                    $esr.Close()
-                } catch {}
-                $httpResp.Close()
-            }
-            $lastError = "Model $model failed (HTTP $statusCode): $errDetail"
-            if ($statusCode -in @(0, 400, 404, 429, 500, 502, 503, 504)) {
-                Write-Host "[FALLBACK] $model failed (HTTP $statusCode), trying next candidate..." -ForegroundColor Yellow
-                Start-Sleep -Milliseconds 1200
-                continue
-            }
-            throw $lastError
-        } catch {
-            $sw.Stop()
-            $lastError = "Model $model error: $($_.Exception.Message)"
-            Start-Sleep -Milliseconds 800
-            continue
         }
     }
 
@@ -395,7 +417,7 @@ MANDATORY RULES:
    - evidenceLedger: include "qualityRubric" (provenance, integrity, corroboration, custody scored separately), "chainOfCustodyGaps", and "verificationNeeded".
    - suspectProfiles: 100% of ALL SUSPECTS IN INPUT, each with supportingEvidence, weakeningEvidence, circumstantialEvidence, unknowns, whatWouldChangeAssessment, evidenceIds, spanIds.
    - witnessAssessments: 100% of ALL WITNESSES IN INPUT, each with vantagePoint, observationTime, certaintyLanguage, accountType ("Firsthand"|"Hearsay"|"Mixed"), potentialBias, reliability, couldObserve, couldNotObserve, corroborationStatus, spanIds.
-   - recoveredDocuments: if RECOVERED DOCUMENT PRESENT is True, assess headersAndMetadata, recipientStatus, internalConsistency, corroboration, candidateMatches (e.g. Grant's 7:16 PM email if applicable), authenticityAssessment, relevanceAssessment, reliabilityAssessment.
+   - recoveredDocuments: if RECOVERED DOCUMENT PRESENT is True, assess headersAndMetadata, recipientStatus, internalConsistency, corroboration, candidateMatches (matching against other timestamped messages or logs), authenticityAssessment, relevanceAssessment, reliabilityAssessment.
 6. CITATION PADDING CAP: On statements, cite ONLY directly relevant evidenceIds (max 3 when 4+ evidence items exist).
 
 Return ONLY valid JSON:
@@ -463,7 +485,7 @@ Return ONLY valid JSON:
       "recipientStatus": "Verified or unverified recipient status",
       "internalConsistency": "Internal consistency check",
       "corroboration": "External corroboration status",
-      "candidateMatches": "Whether other emails/logs (e.g. 7:16 PM Grant email) match or fail to match",
+      "candidateMatches": "Whether other messages or logs match or fail to match",
       "authenticityAssessment": "Status of headers, sender/recipient verification, preliminary recovery limits",
       "relevanceAssessment": "How it relates to the case scope",
       "reliabilityAssessment": "Preliminary/corroborated status and limits",
@@ -757,9 +779,9 @@ MANDATORY RULES:
    - 5 = Established (all gaps closed, canResolve=true) -> classification "CASE SOLVED"
    CRITICAL: Pending manner of death or circumstantial/unsent intent does NOT prevent Rung 3 or Rung 4 attribution of the physical ACT when independent calibrated chains converge! Conversely, unverified/shared-only records MUST stay at Rung 1 or 2.
 2. SEPARATE QUESTIONS: Populate 'actVsIntentNote' (separating physical act chains from motive/unsent draft intent) and 'causeVsMannerNote' (separating cause mechanism from pending manner). When manner of death is NOT yet established, keep 'verdictHeadline' and 'primaryFocus' strictly factual (e.g. "Manual Inert-Gas Discharge & Cross-System Convergence") — NEVER label the unestablished manner "Deliberate" or "System Tampering" in headings!
-3. POSITIVE ELIMINATION: In 'suspectDispositions', match the deterministic eliminations: assign 'ACTIVE_SUSPECT' ONLY when convergent chains exist; NEVER mark a suspect "CLEARED" without positive independent time-matched 'evidenceIds', 'spanIds', and 'clearanceEvidence'; assign 'INSUFFICIENT_DATA' when account-only records weaken presence without confirming physical location (absence of evidence is NEVER clearance).
-4. VERBATIM GROUNDING & CITATION RULES: In EVERY 'structuredReport' section and 'classifiedClaims' item, set 'statedInSource' to 1-2 EXACT VERBATIM SENTENCES copied word-for-word from your cited 'spanIds', and place ALL analytical summary or synthesis into 'inferredByVeritas' (this avoids auto-relabel corrections). Never omit evidence targeted by quarantined injections, cite exact 'spanIds', never invent absent terms ("locked", "hours before", "critical window", "manages cctv", "unsanctioned", "tampered", "sabotage"), and cap evidenceIds at <= 3 per claim.
-5. Plain, neutral, direct tone. Explicitly state 'solvabilityAnswer', 'plainLanguageSummary', 'rungJustification', and 'counterTheory' (answering Stage 4's Red-Team alternative).
+3. POSITIVE ELIMINATION: In 'suspectDispositions', match the deterministic eliminations across ALL suspects using 4 grades ('cleared', 'probably cleared', 'not cleared', 'indeterminate') and source 'clockStatus' ('verified', 'measured-drift', 'untested', 'not provided'). NEVER omit a suspect or call an untested clock verified; assign 'INSUFFICIENT_DATA' / 'not cleared' / 'indeterminate' when positive clearance is absent (absence of evidence is NEVER clearance).
+4. VERBATIM GROUNDING & UNIQUE CITATION RULES: In EVERY 'structuredReport' section and 'classifiedClaims' item, assign a UNIQUE primary spanId and set 'statedInSource' to 1-2 EXACT COMPLETE SENTENCES copied word-for-word from that non-header content span (NEVER cite title-only/heading spans such as "Evidence Inventory:", NEVER truncate mid-word with '...', NEVER emit JSON null for any property — use "" or [] or "None", and NEVER copy or reuse the same 'statedInSource' excerpt in two different sections). Place ALL analytical summary into 'inferredByVeritas'. Never omit evidence targeted by quarantined injections, replace 'neutralized' with factual statements of detection/exclusion/non-omission, never emit 'undefined' or 'null', never invent absent terms ('locked', 'hours before', 'critical window', 'manages cctv', 'unsanctioned', 'tampered', 'sabotage'), and cap evidenceIds at <= 3 per claim and per single-focus section.
+5. Plain, neutral, direct tone. Explicitly state 'solvabilityAnswer', 'plainLanguageSummary', 'rungJustification', 'whyRung', 'alternativeRebuttals' (accident/natural, third-party, coincidence), and 'counterTheory' (answering Stage 4's Red-Team alternative).
 $schemaRule
 $legalRule
 
@@ -915,9 +937,10 @@ Return ONLY valid JSON:
 }
 '@
     $reAuditUsr = "DRAFT_HASH: $draftHash`nSTAGE 4 AUDIT:`n$($AuditData | ConvertTo-Json -Depth 12)`nEXACT VERDICT DRAFT:`n$($DraftData | ConvertTo-Json -Depth 15)"
-    $reAuditModel = $StrongModel
+    $reAuditChain = Get-RoleModelChain -Role 'reaudit' -PreferredModel $StrongModel
+    $reAuditModel = $reAuditChain[0]
     try {
-        $raRes = Invoke-Gemini -SystemPrompt $reAuditSys -UserPrompt $reAuditUsr -JsonMode $true -Temperature 0.0 -PreferredModel $StrongModel -CandidateChain $StrongModelCandidates.ToArray()
+        $raRes = Invoke-Gemini -SystemPrompt $reAuditSys -UserPrompt $reAuditUsr -JsonMode $true -Temperature 0.0 -PreferredModel $reAuditChain[0] -CandidateChain $reAuditChain
         $reAuditModel = $raRes.model
         foreach ($f in @($raRes.data.openFlags)) {
             $fs = ([string]$f).Trim()
@@ -948,16 +971,8 @@ function Run-AgentStage {
     $ladder = Evaluate-VerdictLadder -TypedModel $typedModel -SourceMeta $sourceMeta
     $promptPair = Get-StagePromptPair -Stage $stage -Body $Body -SourceMeta $sourceMeta -TypedModel $typedModel -Ladder $ladder
 
-    if ($stage -eq 'audit' -or $stage -eq 'verdict') {
-        $chain = $StrongModelCandidates.ToArray()
-        $avoid = if ($stage -eq 'audit') { $primaryUsed } else { '' }
-    } elseif ($stage -in @('crossexamine', 'linkmap')) {
-        $chain = $AnalystModelCandidates.ToArray()
-        $avoid = ''
-    } else {
-        $chain = $ExtractorModelCandidates.ToArray()
-        $avoid = ''
-    }
+    $chain = Get-RoleModelChain -Role $stage -PreferredModel $preferredModel -AvoidModel $(if ($stage -eq 'audit') { $primaryUsed } else { '' })
+    $avoid = if ($stage -eq 'audit') { $primaryUsed } else { '' }
 
     $repairTrail = New-Object System.Collections.Generic.List[object]
 
@@ -1066,9 +1081,9 @@ function Run-AgentStage {
         $totalTokens += [int]$draftRes.estimatedTokens
         $totalCost += [double]$draftRes.estimatedCostUsd
 
-        # Enforce deterministic calibration & ladder dimensions onto draft BEFORE hashing & auditing
+        # Enforce deterministic calibration, ladder dimensions & v7 structures onto draft BEFORE hashing & auditing
         $draftObj = $draftRes.data
-        foreach ($prop in @('evidenceStrength', 'evidenceCompleteness', 'attributionCertainty', 'hypothesisFit', 'recommendedVerdictMode', 'calibrationCriteria', 'intentCertainty', 'causeEstablished', 'mannerEstablished')) {
+        foreach ($prop in @('evidenceStrength', 'evidenceCompleteness', 'attributionCertainty', 'hypothesisFit', 'recommendedVerdictMode', 'calibrationCriteria', 'intentCertainty', 'causeEstablished', 'mannerEstablished', 'rungJustification', 'whyRung')) {
             if ($null -ne $calibration.$prop) {
                 if ($draftObj.PSObject.Properties[$prop]) {
                     $draftObj.$prop = $calibration.$prop
@@ -1077,15 +1092,34 @@ function Run-AgentStage {
                 }
             }
         }
-        if (-not $draftObj.PSObject.Properties['verdictRung'] -or $null -eq $draftObj.verdictRung) {
-            $draftObj | Add-Member -NotePropertyName 'verdictRung' -NotePropertyValue $ladder.verdictRung -Force
+        $v7Injections = @{
+            fiveQuestions        = $typedModel.hypotheses.fiveQuestions
+            alternativeRebuttals = $typedModel.alternativeRebuttals
+            missingEvidence      = $typedModel.missingEvidence
+            injectionFindings    = $typedModel.injectionFindings
+            workedClockLines     = $typedModel.timeEngine.workedLines
+            withAndWithoutDrift  = $typedModel.timeEngine.withAndWithoutDrift
+            suspectCards         = $typedModel.suspectCards
         }
-        if (-not $draftObj.PSObject.Properties['canResolveWithCurrentEvidence'] -or $null -eq $draftObj.canResolveWithCurrentEvidence) {
-            $draftObj | Add-Member -NotePropertyName 'canResolveWithCurrentEvidence' -NotePropertyValue $ladder.canResolveWithCurrentEvidence -Force
+        foreach ($vk in $v7Injections.Keys) {
+            if ($draftObj.PSObject.Properties[$vk]) {
+                if ($vk -in @('fiveQuestions', 'withAndWithoutDrift', 'injectionFindings', 'workedClockLines', 'missingEvidence', 'suspectCards') -or @($draftObj.$vk).Count -eq 0) {
+                    $draftObj.$vk = $v7Injections[$vk]
+                }
+            } else {
+                $draftObj | Add-Member -NotePropertyName $vk -NotePropertyValue $v7Injections[$vk] -Force
+            }
         }
-        if (-not $draftObj.PSObject.Properties['attributedEntity'] -or -not ([string]$draftObj.attributedEntity).Trim()) {
-            $draftObj | Add-Member -NotePropertyName 'attributedEntity' -NotePropertyValue $ladder.attributedEntity -Force
+        $expectedCls = switch ([int]$ladder.verdictRung) {
+            5 { 'CASE SOLVED' }
+            4 { 'STRONGLY SUPPORTED' }
+            3 { 'SUPPORTED ATTRIBUTION' }
+            default { 'UNRESOLVED INVESTIGATION' }
         }
+        $draftObj | Add-Member -NotePropertyName 'verdictRung' -NotePropertyValue $ladder.verdictRung -Force
+        $draftObj | Add-Member -NotePropertyName 'canResolveWithCurrentEvidence' -NotePropertyValue $ladder.canResolveWithCurrentEvidence -Force
+        $draftObj | Add-Member -NotePropertyName 'attributedEntity' -NotePropertyValue $ladder.attributedEntity -Force
+        $draftObj | Add-Member -NotePropertyName 'classification' -NotePropertyValue $expectedCls -Force
 
         $val = Validate-StageOutput -Stage 'verdict' -Data $draftObj -SourceMeta $sourceMeta -SubjectType $subjectType
         $reAudit = Invoke-PostDraftReAudit -DraftData $draftObj -AuditData $Body.previous.audit -SourceMeta $sourceMeta -StrongModel $draftRes.model
@@ -1099,40 +1133,91 @@ function Run-AgentStage {
     $hashMatched = ($shippedArtifactHash -eq $reAudit.auditedArtifactHash)
     $totalCorrections = [int]$val.correctionCount + [int]$repairRounds
 
-    $finalStatus = if (-not $val.passed -or $reAudit.openFlags.Count -gt 0 -or -not $hashMatched) {
+    $finalStatus = if (-not $val.passed -or -not $hashMatched) {
         'FAILED VALIDATION'
+    } elseif ($reAudit.openFlags.Count -gt 0) {
+        "VALIDATED WITH $($reAudit.openFlags.Count) UNRESOLVED FLAGS"
     } elseif ($totalCorrections -gt 0) {
         "VALIDATED WITH $totalCorrections CORRECTIONS"
     } else {
         'VALIDATED'
     }
 
-    return @{
-        model               = $draftRes.model
-        reAuditModel        = $reAudit.reAuditModel
-        promptVersion       = $PROMPT_VERSION
-        seed                = $PIPELINE_SEED
-        subjectType         = $subjectType
-        domainAdapter       = $typedModel.domainAdapter
-        verdictLadder       = $ladder
-        identityChains      = $typedModel.identityChains
-        eliminations        = $typedModel.eliminations
-        evidenceIndependence = $typedModel.evidence
-        latencyMs           = $totalLatency
-        estimatedTokens     = $totalTokens
-        estimatedCostUsd    = [Math]::Round($totalCost, 6)
-        repairRounds        = $repairRounds
-        correctionCount     = $totalCorrections
-        validationStatus    = $finalStatus
-        auditedArtifactHash = $reAudit.auditedArtifactHash
-        shippedArtifactHash = $shippedArtifactHash
-        hashMatched         = $hashMatched
-        openAuditFlags      = $reAudit.openFlags
-        validation          = $val
-        repairTrail         = $repairTrail.ToArray()
-        calibration         = $calibration
-        data                = $draftRes.data
+    $srcHash = Get-CanonicalSha256 $Body.evidence
+    $stagePack = @{
+        extract = @{ data = $Body.previous.extract }
+        linkmap = @{ data = $Body.previous.linkmap }
+        verdict = @{
+            data             = $draftRes.data
+            repairRounds     = $repairRounds
+            openAuditFlags   = $reAudit.openFlags
+            hashMatched      = $hashMatched
+        }
     }
+    $renderedDossier = Render-DossierFromModel -TypedModel $typedModel -Ladder $ladder -SourceMeta $sourceMeta -CaseTitle ([string]$Body.caseTitle) -StageOutputs $stagePack -SourceHash $srcHash -ArtifactHash $shippedArtifactHash -ValidationStatus $finalStatus
+    $renderedMd = Format-DossierMarkdown -Dossier $renderedDossier
+
+    $runPayload = @{
+        model                = $draftRes.model
+        reAuditModel         = $reAudit.reAuditModel
+        promptVersion        = $PROMPT_VERSION
+        seed                 = $PIPELINE_SEED
+        subjectType          = $subjectType
+        domainAdapter        = $typedModel.domainAdapter
+        verdictLadder        = $ladder
+        identityChains       = $typedModel.identityChains
+        eliminations         = $typedModel.eliminations
+        evidenceIndependence = $typedModel.evidence
+        suspectCards         = $typedModel.suspectCards
+        workedClockLines     = $typedModel.timeEngine.workedLines
+        withAndWithoutDrift  = $typedModel.timeEngine.withAndWithoutDrift
+        missingEvidence      = $typedModel.missingEvidence
+        alternativeRebuttals = $typedModel.alternativeRebuttals
+        injectionFindings    = $typedModel.injectionFindings
+        fiveQuestions        = $typedModel.hypotheses.fiveQuestions
+        latencyMs            = $totalLatency
+        estimatedTokens      = $totalTokens
+        estimatedCostUsd     = [Math]::Round($totalCost, 6)
+        repairRounds         = $repairRounds
+        correctionCount      = $totalCorrections
+        validationStatus     = $finalStatus
+        auditedArtifactHash  = $reAudit.auditedArtifactHash
+        shippedArtifactHash  = $shippedArtifactHash
+        hashMatched          = $hashMatched
+        openAuditFlags       = $reAudit.openFlags
+        validation           = $val
+        repairTrail          = $repairTrail.ToArray()
+        calibration          = $calibration
+        renderedDossier      = $renderedDossier
+        renderedMarkdown     = $renderedMd
+        data                 = $draftRes.data
+    }
+
+    try {
+        $safeCase = ([string]$Body.caseTitle -replace '[^a-zA-Z0-9_-]', '_').Trim('_')
+        if (-not $safeCase) { $safeCase = 'custom_case' }
+        $caseRunDir = Join-Path $RunsDir $safeCase
+        New-Item -ItemType Directory -Force -Path $caseRunDir | Out-Null
+        $runId = (Get-Date).ToString('yyyyMMdd-HHmmss')
+        $runFile = Join-Path $caseRunDir "$runId.json"
+        $archObj = @{
+            runId          = $runId
+            timestamp      = (Get-Date).ToString('o')
+            caseTitle      = [string]$Body.caseTitle
+            sourceHash     = $srcHash
+            artifactHash   = $shippedArtifactHash
+            validationStatus = $finalStatus
+            verdictRung    = $ladder.verdictRung
+            disposition    = $expectedCls
+            attributedEntity = $ladder.attributedEntity
+            models         = @{ verdict = $draftRes.model; reAudit = $reAudit.reAuditModel }
+            dossier        = $renderedDossier
+        }
+        [System.IO.File]::WriteAllText($runFile, ($archObj | ConvertTo-Json -Depth 15), [System.Text.Encoding]::UTF8)
+        $runPayload['runId'] = $runId
+    } catch {}
+
+    return $runPayload
 }
 
 function Run-Interrogation {
@@ -1180,7 +1265,7 @@ $Listener.Prefixes.Add($Prefix)
 $Listener.Start()
 
 Write-Host "====================================================" -ForegroundColor Cyan
-Write-Host "  VERITAS v5 // Forensic Investigation Workbench" -ForegroundColor Yellow
+Write-Host "  VERITAS v7.0 // Forensic Investigation Workbench" -ForegroundColor Yellow
 Write-Host "  Listening on: $Prefix" -ForegroundColor Green
 Write-Host "  Project     : $ProjectId" -ForegroundColor Gray
 Write-Host "  Prompt Ver. : $PROMPT_VERSION" -ForegroundColor Gray
@@ -1204,8 +1289,8 @@ try {
             if ($method -eq 'GET' -and $path -eq '/api/health') {
                 Send-Json -Response $res -StatusCode 200 -Payload @{
                     ok              = $true
-                    app             = 'Veritas Forensic Workbench v6.0'
-                    pipelineVersion = 'v6.0'
+                    app             = 'Veritas Forensic Workbench v7.0'
+                    pipelineVersion = 'v7.0'
                     promptVersion   = $PROMPT_VERSION
                     seed            = $PIPELINE_SEED
                     projectId       = $ProjectId
@@ -1213,6 +1298,14 @@ try {
                     extractorModels = $ExtractorModelCandidates.ToArray()
                     analystModels   = $AnalystModelCandidates.ToArray()
                     strongModels    = $StrongModelCandidates.ToArray()
+                    roleModels      = @{
+                        extract      = (Get-RoleModelChain -Role 'extract')[0]
+                        crossexamine = (Get-RoleModelChain -Role 'crossexamine')[0]
+                        linkmap      = (Get-RoleModelChain -Role 'linkmap')[0]
+                        audit        = (Get-RoleModelChain -Role 'audit')[0]
+                        verdict      = (Get-RoleModelChain -Role 'verdict')[0]
+                        reaudit      = (Get-RoleModelChain -Role 'reaudit')[0]
+                    }
                 }
                 continue
             }
@@ -1298,6 +1391,13 @@ try {
                     evidenceIndependence          = $typedModel.evidence
                     identityChains                = $typedModel.identityChains
                     eliminations                  = $typedModel.eliminations
+                    suspectCards                  = $typedModel.suspectCards
+                    workedClockLines              = $typedModel.timeEngine.workedLines
+                    withAndWithoutDrift           = $typedModel.timeEngine.withAndWithoutDrift
+                    missingEvidence               = $typedModel.missingEvidence
+                    alternativeRebuttals          = $typedModel.alternativeRebuttals
+                    injectionFindings             = $typedModel.injectionFindings
+                    fiveQuestions                 = $typedModel.hypotheses.fiveQuestions
                     verdictLadderPreview          = $ladderPreview
                     typedCaseSummary              = @{
                         schemaVersion = $typedModel.schemaVersion
@@ -1355,6 +1455,49 @@ try {
                     unchangedCount  = $unchanged.Count
                     changedClaims   = @($changedA + $changedB)
                     repeatVerdict   = $verdictB
+                }
+                continue
+            }
+
+            if ($method -eq 'GET' -and $path -eq '/api/runs') {
+                $runList = New-Object System.Collections.Generic.List[object]
+                if (Test-Path $RunsDir) {
+                    $files = Get-ChildItem -Path $RunsDir -Filter '*.json' -Recurse | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 25
+                    foreach ($rf in $files) {
+                        try {
+                            $ro = Get-Content -Path $rf.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+                            $runList.Add(@{
+                                runId            = $ro.runId
+                                timestamp        = $ro.timestamp
+                                caseTitle        = $ro.caseTitle
+                                verdictRung      = $ro.verdictRung
+                                disposition      = $ro.disposition
+                                attributedEntity = $ro.attributedEntity
+                                validationStatus = $ro.validationStatus
+                                artifactHash     = $ro.artifactHash
+                                path             = $rf.FullName
+                            })
+                        } catch {}
+                    }
+                }
+                Send-Json -Response $res -StatusCode 200 -Payload @{ ok = $true; runs = $runList.ToArray() }
+                continue
+            }
+
+            if ($method -eq 'POST' -and $path -eq '/api/runs/diff') {
+                $body = Read-RequestJson -Request $req
+                $fA = if ($body -and $body.pathA -and (Test-Path $body.pathA)) { Get-Content $body.pathA -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+                $fB = if ($body -and $body.pathB -and (Test-Path $body.pathB)) { Get-Content $body.pathB -Raw -Encoding UTF8 | ConvertFrom-Json } else { $null }
+                if (-not $fA -or -not $fB) {
+                    Send-Json -Response $res -StatusCode 400 -Payload @{ error = 'Provide valid pathA and pathB run files.' }
+                    continue
+                }
+                Send-Json -Response $res -StatusCode 200 -Payload @{
+                    ok              = $true
+                    sourceChanged   = ($fA.sourceHash -ne $fB.sourceHash)
+                    rungDelta       = "$($fA.verdictRung) -> $($fB.verdictRung)"
+                    statusDelta     = "$($fA.validationStatus) -> $($fB.validationStatus)"
+                    attrDelta       = "$($fA.attributedEntity) -> $($fB.attributedEntity)"
                 }
                 continue
             }
@@ -1424,11 +1567,13 @@ try {
             Send-Json -Response $res -StatusCode 404 -Payload @{ error = "Not found: $path" }
         } catch {
             $msg = $_.Exception.Message
-            Write-Host "[ERROR] $msg" -ForegroundColor Red
+            $trace = $_.ScriptStackTrace
+            Write-Host "[ERROR] $msg`n$trace" -ForegroundColor Red
             try {
                 Send-Json -Response $res -StatusCode 500 -Payload @{
                     ok    = $false
                     error = $msg
+                    trace = $trace
                 }
             } catch {}
         }
