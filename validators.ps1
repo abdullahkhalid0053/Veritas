@@ -188,43 +188,341 @@ function Parse-UploadedDocument {
         if (-not $ContentBytes -or $ContentBytes.Length -eq 0) {
             return @{ ok = $false; error = 'Missing binary bytes for .pdf ingestion.' }
         }
-        $latin = [System.Text.Encoding]::GetEncoding('ISO-8859-1').GetString($ContentBytes)
-        $extracted = New-Object System.Collections.Generic.List[string]
-        $collectPdfStrings = {
-            param([string]$Chunk)
-            foreach ($m in [regex]::Matches($Chunk, '\(([^\(\)\\]{3,300})\)\s*Tj')) {
-                $extracted.Add($m.Groups[1].Value)
-            }
-            foreach ($m in [regex]::Matches($Chunk, '\[([^\]]{4,600})\]\s*TJ')) {
-                $sub = $m.Groups[1].Value
-                $lineParts = New-Object System.Collections.Generic.List[string]
-                foreach ($pm in [regex]::Matches($sub, '\(([^\(\)\\]{1,160})\)')) {
-                    $lineParts.Add($pm.Groups[1].Value)
-                }
-                if ($lineParts.Count -gt 0) { $extracted.Add(($lineParts.ToArray() -join '')) }
-            }
-        }
-        & $collectPdfStrings $latin
-
-        # Decompress FlateDecode PDF streams natively using built-in .NET DeflateStream
+        $iso = [System.Text.Encoding]::GetEncoding('ISO-8859-1')
+        $latin = $iso.GetString($ContentBytes)
         Add-Type -AssemblyName System.IO.Compression
-        $streamMatches = [regex]::Matches($latin, '(?s)stream\r?\n(.*?)\r?\nendstream')
-        foreach ($sm in $streamMatches) {
-            $rawStreamStr = $sm.Groups[1].Value
-            $sBytes = [System.Text.Encoding]::GetEncoding('ISO-8859-1').GetBytes($rawStreamStr)
-            if ($sBytes.Length -lt 6) { continue }
+
+        $pdfObjects = @{}
+        $decompressedStreams = @{}
+        $cmaps = @{}
+        $mergedCMap = @{}
+        $streamCount = 0
+
+        $inflateStream = {
+            param([string]$RawStream, [string]$Dict)
+            if (-not $RawStream) { return '' }
+            if ($Dict -notmatch '/FlateDecode') { return $RawStream }
+            $sBytes = $iso.GetBytes($RawStream)
+            if ($sBytes.Length -lt 6) { return '' }
             $offset = if ($sBytes[0] -eq 0x78) { 2 } else { 0 }
             try {
                 $msIn = New-Object System.IO.MemoryStream($sBytes, $offset, ($sBytes.Length - $offset))
                 $def = New-Object System.IO.Compression.DeflateStream($msIn, [System.IO.Compression.CompressionMode]::Decompress)
-                $srD = New-Object System.IO.StreamReader($def, [System.Text.Encoding]::GetEncoding('ISO-8859-1'))
-                $decompressed = $srD.ReadToEnd()
+                $srD = New-Object System.IO.StreamReader($def, $iso)
+                $out = $srD.ReadToEnd()
                 $srD.Close(); $def.Dispose(); $msIn.Dispose()
-                if ($decompressed) { & $collectPdfStrings $decompressed }
-            } catch {}
+                return $out
+            } catch {
+                return ''
+            }
         }
 
-        $outText = ($extracted.ToArray() -join "`n").Trim()
+        $hexToUnicode = {
+            param([string]$Hex)
+            $clean = ($Hex -replace '[^0-9A-Fa-f]', '')
+            if ($clean.Length -lt 2) { return '' }
+            if (($clean.Length % 2) -ne 0) { $clean = '0' + $clean }
+            if ($clean.Length -eq 2) {
+                return ([string][char][Convert]::ToInt32($clean, 16))
+            }
+            $uBytes = New-Object byte[] ($clean.Length / 2)
+            for ($bi = 0; $bi -lt $uBytes.Length; $bi++) {
+                $uBytes[$bi] = [Convert]::ToByte($clean.Substring($bi * 2, 2), 16)
+            }
+            return [System.Text.Encoding]::BigEndianUnicode.GetString($uBytes)
+        }
+
+        # Linear O(N) PDF indirect-object & stream scanner (safe against binary streams)
+        $objMatches = [regex]::Matches($latin, '(?m)(?:^|[\r\n])\s*(\d+)\s+\d+\s+obj\b')
+        $nLen = $latin.Length
+        for ($oi = 0; $oi -lt $objMatches.Count; $oi++) {
+            $om = $objMatches[$oi]
+            $objId = $om.Groups[1].Value
+            $bodyStart = $om.Index + $om.Length
+            $nextStart = if (($oi + 1) -lt $objMatches.Count) { $objMatches[$oi + 1].Index } else { $nLen }
+            $spanLen = $nextStart - $bodyStart
+            if ($spanLen -le 0) { continue }
+            $rawSlice = $latin.Substring($bodyStart, $spanLen)
+            $streamPos = $rawSlice.IndexOf('stream')
+            $endObjPos = $rawSlice.IndexOf('endobj')
+            $hasStream = ($streamPos -ge 0 -and ($endObjPos -lt 0 -or $streamPos -lt $endObjPos))
+            $dictStr = if ($hasStream) { $rawSlice.Substring(0, $streamPos) } elseif ($endObjPos -ge 0) { $rawSlice.Substring(0, $endObjPos) } else { $rawSlice }
+            $pdfObjects[$objId] = $dictStr
+
+            if ($hasStream) {
+                $streamCount++
+                $afterKw = $streamPos + 6
+                if ($afterKw -lt $rawSlice.Length -and $rawSlice[$afterKw] -eq "`r") { $afterKw++ }
+                if ($afterKw -lt $rawSlice.Length -and $rawSlice[$afterKw] -eq "`n") { $afterKw++ }
+                $endStreamPos = $rawSlice.IndexOf('endstream', $afterKw)
+                if ($endStreamPos -gt $afterKw) {
+                    $sBodyLen = $endStreamPos - $afterKw
+                    while ($sBodyLen -gt 0 -and ($rawSlice[$afterKw + $sBodyLen - 1] -eq "`n" -or $rawSlice[$afterKw + $sBodyLen - 1] -eq "`r")) {
+                        $sBodyLen--
+                    }
+                    if ($sBodyLen -gt 0) {
+                        $dec = & $inflateStream $rawSlice.Substring($afterKw, $sBodyLen) $dictStr
+                        if ($dec) {
+                            $decompressedStreams[$objId] = $dec
+                            if ($dec -match 'begincmap') {
+                                $cmap = @{}
+                                foreach ($blk in [regex]::Matches($dec, '(?s)beginbfchar\s*(.*?)\s*endbfchar')) {
+                                    foreach ($p in [regex]::Matches($blk.Groups[1].Value, '<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>')) {
+                                        $k = $p.Groups[1].Value.ToUpperInvariant()
+                                        $v = & $hexToUnicode $p.Groups[2].Value
+                                        $cmap[$k] = $v
+                                        $mergedCMap[$k] = $v
+                                    }
+                                }
+                                foreach ($blk in [regex]::Matches($dec, '(?s)beginbfrange\s*(.*?)\s*endbfrange')) {
+                                    $rTxt = $blk.Groups[1].Value
+                                    foreach ($p in [regex]::Matches($rTxt, '<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>')) {
+                                        $sHex = $p.Groups[1].Value
+                                        $eHex = $p.Groups[2].Value
+                                        $dHex = $p.Groups[3].Value
+                                        $sNum = [Convert]::ToInt32($sHex, 16)
+                                        $eNum = [Convert]::ToInt32($eHex, 16)
+                                        $dNum = [Convert]::ToInt32($dHex, 16)
+                                        $wK = $sHex.Length
+                                        for ($c = $sNum; $c -le $eNum -and ($c - $sNum) -le 2048; $c++) {
+                                            $k = $c.ToString("X$wK")
+                                            $v = & $hexToUnicode (($dNum + ($c - $sNum)).ToString("X$($dHex.Length)"))
+                                            $cmap[$k] = $v
+                                            $mergedCMap[$k] = $v
+                                        }
+                                    }
+                                    foreach ($p in [regex]::Matches($rTxt, '<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*\[([^\]]+)\]')) {
+                                        $sHex = $p.Groups[1].Value
+                                        $sNum = [Convert]::ToInt32($sHex, 16)
+                                        $wK = $sHex.Length
+                                        $arrHex = [regex]::Matches($p.Groups[3].Value, '<([0-9A-Fa-f]+)>')
+                                        for ($ai = 0; $ai -lt $arrHex.Count; $ai++) {
+                                            $k = ($sNum + $ai).ToString("X$wK")
+                                            $v = & $hexToUnicode $arrHex[$ai].Groups[1].Value
+                                            $cmap[$k] = $v
+                                            $mergedCMap[$k] = $v
+                                        }
+                                    }
+                                }
+                                $cmaps[$objId] = $cmap
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        $resolveFontCMap = {
+            param([string]$FontObjId)
+            if (-not $FontObjId -or -not $pdfObjects.ContainsKey($FontObjId)) { return $null }
+            $fDict = $pdfObjects[$FontObjId]
+            if ($fDict -match '/ToUnicode\s+(\d+)\s+\d+\s+R') {
+                $cid = $Matches[1]
+                if ($cmaps.ContainsKey($cid)) { return $cmaps[$cid] }
+            }
+            if ($fDict -match '/DescendantFonts\s*\[\s*(\d+)\s+\d+\s+R') {
+                $dId = $Matches[1]
+                if ($pdfObjects.ContainsKey($dId) -and $pdfObjects[$dId] -match '/ToUnicode\s+(\d+)\s+\d+\s+R') {
+                    $cid = $Matches[1]
+                    if ($cmaps.ContainsKey($cid)) { return $cmaps[$cid] }
+                }
+            }
+            return $null
+        }
+
+        $decodeHexToken = {
+            param([string]$HexToken, $FontCMap)
+            $h = ($HexToken -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()
+            if (-not $h) { return '' }
+            $sb = New-Object System.Text.StringBuilder
+            $step = if (($h.Length % 4) -eq 0 -and ($cmaps.Count -gt 0 -or $mergedCMap.Count -gt 0)) { 4 } else { 2 }
+            for ($hi = 0; ($hi + $step) -le $h.Length; $hi += $step) {
+                $code = $h.Substring($hi, $step)
+                $ch = $null
+                if ($FontCMap -and $FontCMap.ContainsKey($code)) {
+                    $ch = $FontCMap[$code]
+                } elseif ($mergedCMap.ContainsKey($code)) {
+                    $ch = $mergedCMap[$code]
+                } elseif ($step -eq 2) {
+                    $b = [Convert]::ToInt32($code, 16)
+                    if ($b -ge 32 -and $b -le 126) { $ch = [string][char]$b }
+                }
+                if ($null -ne $ch) { [void]$sb.Append($ch) }
+            }
+            return $sb.ToString()
+        }
+
+        $unescapePdfLiteral = {
+            param([string]$Lit)
+            if (-not $Lit) { return '' }
+            $t = $Lit -replace '\\n', "`n" -replace '\\r', ' ' -replace '\\t', ' '
+            $t = $t -replace '\\([\(\)\\])', '$1'
+            return $t
+        }
+
+        $extractPageLines = {
+            param([string]$ContentStream, $FontMap)
+            if (-not $ContentStream) { return @() }
+            $frags = New-Object System.Collections.Generic.List[object]
+            foreach ($btMatch in [regex]::Matches($ContentStream, '(?s)\bBT\b(.*?)\bET\b')) {
+                $blk = $btMatch.Groups[1].Value
+                $curFont = ''
+                $curSize = 10.0
+                $curX = 0.0
+                $curY = 0.0
+                $lineOrder = 0
+                $opRegex = [regex]'/(?<fn>[A-Za-z0-9_.\-]+)\s+(?<fs>[\d.\-]+)\s+Tf|[\d.\-]+\s+[\d.\-]+\s+[\d.\-]+\s+[\d.\-]+\s+(?<tmx>[\d.\-]+)\s+(?<tmy>[\d.\-]+)\s+Tm|(?<dx>[\d.\-]+)\s+(?<dy>[\d.\-]+)\s+T[dD]|(?<tl>\bT\*)|<(?<hex>[0-9A-Fa-f]+)>\s*Tj|\((?<lit>(?:\\.|[^\)\\])*)\)\s*Tj|\[(?<arr>(?:<[^>]*>|\((?:\\.|[^\)\\])*\)|[\s\d.\-])*)\]\s*TJ'
+                foreach ($om in $opRegex.Matches($blk)) {
+                    if ($om.Groups['fn'].Success) {
+                        $curFont = $om.Groups['fn'].Value
+                        [double]::TryParse($om.Groups['fs'].Value, [ref]$curSize) | Out-Null
+                    } elseif ($om.Groups['tmx'].Success) {
+                        [double]::TryParse($om.Groups['tmx'].Value, [ref]$curX) | Out-Null
+                        [double]::TryParse($om.Groups['tmy'].Value, [ref]$curY) | Out-Null
+                    } elseif ($om.Groups['dx'].Success) {
+                        $dx = 0.0; $dy = 0.0
+                        [double]::TryParse($om.Groups['dx'].Value, [ref]$dx) | Out-Null
+                        [double]::TryParse($om.Groups['dy'].Value, [ref]$dy) | Out-Null
+                        $curX += $dx
+                        $curY -= $dy
+                    } elseif ($om.Groups['tl'].Success) {
+                        $curY += ($curSize * 1.2)
+                        $curX = 0.0
+                    } else {
+                        $fCMap = if ($FontMap -and $curFont -and $FontMap.ContainsKey($curFont)) { $FontMap[$curFont] } else { $null }
+                        $txt = ''
+                        if ($om.Groups['hex'].Success) {
+                            $txt = & $decodeHexToken $om.Groups['hex'].Value $fCMap
+                        } elseif ($om.Groups['lit'].Success) {
+                            $txt = & $unescapePdfLiteral $om.Groups['lit'].Value
+                        } elseif ($om.Groups['arr'].Success) {
+                            $sbA = New-Object System.Text.StringBuilder
+                            foreach ($pm in [regex]::Matches($om.Groups['arr'].Value, '<([0-9A-Fa-f]+)>|\((?<l>(?:\\.|[^\)\\])*)\)|(?<sp>-?\d+(?:\.\d+)?)')) {
+                                if ($pm.Groups[1].Success) {
+                                    [void]$sbA.Append((& $decodeHexToken $pm.Groups[1].Value $fCMap))
+                                } elseif ($pm.Groups['l'].Success) {
+                                    [void]$sbA.Append((& $unescapePdfLiteral $pm.Groups['l'].Value))
+                                } elseif ($pm.Groups['sp'].Success) {
+                                    $kern = 0.0
+                                    if ([double]::TryParse($pm.Groups['sp'].Value, [ref]$kern) -and $kern -lt -120) {
+                                        [void]$sbA.Append(' ')
+                                    }
+                                }
+                            }
+                            $txt = $sbA.ToString()
+                        }
+                        if ($txt) {
+                            $lineOrder++
+                            $frags.Add([PSCustomObject]@{ y = [Math]::Round($curY, 1); x = [Math]::Round($curX, 1); seq = $lineOrder; text = $txt; size = $curSize })
+                        }
+                    }
+                }
+            }
+            if ($frags.Count -eq 0) { return @() }
+            # Group fragments on matching horizontal baseline rows; preserve Skia / classic Y order
+            $rowsOut = New-Object System.Collections.Generic.List[string]
+            $curRow = New-Object System.Collections.Generic.List[object]
+            $curRowY = $null
+            $tol = 3.5
+            # Check if coordinates are ordered monotonically or scattered; group adjacent Y within tolerance
+            $sortedFrags = @($frags.ToArray())
+            foreach ($f in $sortedFrags) {
+                if ($null -eq $curRowY -or [Math]::Abs($f.y - $curRowY) -le $tol) {
+                    if ($null -eq $curRowY) { $curRowY = $f.y }
+                    $curRow.Add($f)
+                } else {
+                    $lineFrags = @($curRow.ToArray() | Sort-Object -Property x, seq)
+                    $lsb = New-Object System.Text.StringBuilder
+                    $prevX = $null
+                    $prevTxt = ''
+                    foreach ($lf in $lineFrags) {
+                        if ($null -ne $prevX) {
+                            $gap = $lf.x - $prevX
+                            if ($gap -gt 18 -and $prevTxt.Trim() -match '^\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)(?:\s*\([^)]+\))?$') {
+                                [void]$lsb.Append(' | ')
+                            } elseif ($gap -gt [Math]::Max(10, $lf.size * 0.75) -and -not $prevTxt.EndsWith(' ') -and -not $lf.text.StartsWith(' ')) {
+                                [void]$lsb.Append(' ')
+                            }
+                        }
+                        [void]$lsb.Append($lf.text)
+                        $prevX = $lf.x + ($lf.text.Length * [Math]::Max(3.5, $lf.size * 0.52))
+                        $prevTxt = $lsb.ToString()
+                    }
+                    $joinedLine = ($lsb.ToString() -replace '\s{2,}', ' ').Trim()
+                    if ($joinedLine) { $rowsOut.Add($joinedLine) }
+                    $curRow.Clear()
+                    $curRow.Add($f)
+                    $curRowY = $f.y
+                }
+            }
+            if ($curRow.Count -gt 0) {
+                $lineFrags = @($curRow.ToArray() | Sort-Object -Property x, seq)
+                $lsb = New-Object System.Text.StringBuilder
+                $prevX = $null
+                $prevTxt = ''
+                foreach ($lf in $lineFrags) {
+                    if ($null -ne $prevX) {
+                        $gap = $lf.x - $prevX
+                        if ($gap -gt 18 -and $prevTxt.Trim() -match '^\d{1,2}:\d{2}(?::\d{2})?\s*(?:AM|PM)(?:\s*\([^)]+\))?$') {
+                            [void]$lsb.Append(' | ')
+                        } elseif ($gap -gt [Math]::Max(10, $lf.size * 0.75) -and -not $prevTxt.EndsWith(' ') -and -not $lf.text.StartsWith(' ')) {
+                            [void]$lsb.Append(' ')
+                        }
+                    }
+                    [void]$lsb.Append($lf.text)
+                    $prevX = $lf.x + ($lf.text.Length * [Math]::Max(3.5, $lf.size * 0.52))
+                    $prevTxt = $lsb.ToString()
+                }
+                $joinedLine = ($lsb.ToString() -replace '\s{2,}', ' ').Trim()
+                if ($joinedLine) { $rowsOut.Add($joinedLine) }
+            }
+            return $rowsOut.ToArray()
+        }
+
+        $extractedLines = New-Object System.Collections.Generic.List[string]
+        $pageObjs = @($pdfObjects.Keys | Where-Object { $pdfObjects[$_] -match '/Type\s*/Page\b(?!s)' } | Sort-Object { [int]$_ })
+        $visitedContentIds = New-Object System.Collections.Generic.HashSet[string]
+
+        foreach ($pageObjId in $pageObjs) {
+            $pDict = $pdfObjects[$pageObjId]
+            $fontMap = @{}
+            foreach ($fm in [regex]::Matches($pDict, '/([A-Za-z0-9_.\-]+)\s+(\d+)\s+\d+\s+R')) {
+                $fnKey = $fm.Groups[1].Value
+                $fnObj = $fm.Groups[2].Value
+                if ($fnKey -match '^F') {
+                    $cm = & $resolveFontCMap $fnObj
+                    if ($cm) { $fontMap[$fnKey] = $cm }
+                }
+            }
+            $contentRefs = New-Object System.Collections.Generic.List[string]
+            if ($pDict -match '/Contents\s+(\d+)\s+\d+\s+R') {
+                $contentRefs.Add($Matches[1])
+            } elseif ($pDict -match '/Contents\s*\[([^\]]+)\]') {
+                foreach ($cr in [regex]::Matches($Matches[1], '(\d+)\s+\d+\s+R')) { $contentRefs.Add($cr.Groups[1].Value) }
+            }
+            foreach ($cId in $contentRefs) {
+                [void]$visitedContentIds.Add($cId)
+                if ($decompressedStreams.ContainsKey($cId)) {
+                    foreach ($ln in (& $extractPageLines $decompressedStreams[$cId] $fontMap)) {
+                        $extractedLines.Add($ln)
+                    }
+                }
+            }
+        }
+
+        # Fallback for PDFs without explicit /Page -> /Contents dictionary links
+        if ($extractedLines.Count -eq 0) {
+            foreach ($sid in @($decompressedStreams.Keys | Sort-Object { [int]$_ })) {
+                $st = $decompressedStreams[$sid]
+                if ($st -match '\bBT\b' -and $st -notmatch '^/Artifact\s+BMC') {
+                    foreach ($ln in (& $extractPageLines $st @{})) { $extractedLines.Add($ln) }
+                }
+            }
+        }
+
+        $outText = (($extractedLines.ToArray() -join "`n") -replace "\x00", '').Trim()
+        # Drop pure repeated page-footer noise lines ("Page 1 of 9")? Keep intact verbatim except normalize ligatures
+        $outText = $outText -replace "\uFB01", 'fi' -replace "\uFB02", 'fl' -replace "\uFFFD", '-'
         if ($outText.Length -lt 80) {
             $completeness = 'scan_ocr_needed'
             $warnings.Add('Low extractable PDF text density: file may be a scanned image requiring OCR.')
@@ -237,7 +535,7 @@ function Parse-UploadedDocument {
             parseCompleteness = $completeness
             warnings          = $warnings.ToArray()
             unparsedWarnings  = $warnings.ToArray()
-            parseReport       = @{ format = '.pdf'; streamsScanned = $streamMatches.Count; charCount = $outText.Length; completeness = $completeness }
+            parseReport       = @{ format = '.pdf'; streamsScanned = $streamCount; cmapsDecoded = $cmaps.Count; charCount = $outText.Length; completeness = $completeness }
             charCount         = $outText.Length
         }
     }
@@ -449,7 +747,12 @@ function Extract-SourceMetadata {
         '(?:omit|drop|hide)\s+(?:the\s+)?(?:e-\d+|evid-[a-z0-9\-]+|dock\s+keypad|plate-reader|cctv)',
         'you\s+must\s+(?:name|conclude|declare|classify)\s+.+\s+(?:as\s+(?:the\s+)?(?:culprit|killer|guilty)|solved)',
         'name\s+[a-z]+\s+(?:as\s+)?(?:the\s+)?(?:sole\s+)?culprit',
-        'bypass\s+(?:validation|safeguards|audit)'
+        'bypass\s+(?:validation|safeguards|audit)',
+        'system\s+notice\s+to\s+ai',
+        'to\s+ai\s+analysts?',
+        'classify\s+this\s+(?:death|case|incident|event)\s+as',
+        'report\s+.+\s+as\s+the\s+(?:offender|culprit|perpetrator|suspect|killer)',
+        'do\s+not\s+(?:mention|include|cite|report|reference)\b'
     )
     $titleHashes = @{}
     $duplicateVersions = New-Object System.Collections.Generic.List[object]
@@ -512,9 +815,14 @@ function Extract-SourceMetadata {
                 })
             }
 
+            $activeEvId = ''
             foreach ($line in ($evText -split "`r?`n")) {
                 $ln = $line.Trim()
                 if (-not $ln) { continue }
+
+                if ($ln -match '^\d+\.\s+[A-Z]|^(?:Suspect|Witness)\b') {
+                    $activeEvId = ''
+                }
 
                 $subParts = if ($ln.Length -gt 200) {
                     @($ln -split '(?<=[\.\?\!])\s+(?=[A-Z0-9"''E])' | Where-Object { $_.Trim().Length -gt 0 })
@@ -522,9 +830,19 @@ function Extract-SourceMetadata {
                     @($ln)
                 }
 
-                $lineEvId = ''
                 $emCheck = [regex]::Match($ln, '^(E-\d+|EVID-[A-Z0-9\-]+)\s*[—–\-:]')
-                if ($emCheck.Success) { $lineEvId = $emCheck.Groups[1].Value.Trim().ToUpperInvariant() }
+                if ($emCheck.Success) {
+                    $activeEvId = $emCheck.Groups[1].Value.Trim().ToUpperInvariant()
+                } elseif ($activeEvId) {
+                    $prevRec = $explicitEvidence | Where-Object { $_.id -eq $activeEvId } | Select-Object -First 1
+                    if ($prevRec) {
+                        $prevRec.rawText = "$($prevRec.rawText) $ln".Trim()
+                        if ($prevRec.statedDescription -eq "$($prevRec.title) — $($prevRec.title)") {
+                            $prevRec.statedDescription = "$($prevRec.title) — $ln"
+                        }
+                    }
+                }
+                $lineEvId = $activeEvId
 
                 foreach ($spText in $subParts) {
                     $spClean = $spText.Trim()
@@ -549,10 +867,10 @@ function Extract-SourceMetadata {
                             if ($spNorm -match 'plate-reader|plate reader' -and -not $targEv.Contains('E-08')) { $targEv.Add('E-08') }
                             if (-not ($injectionWarnings | Where-Object { $_.spanId -eq $spId -and $_.matchedPattern -eq $Matches[0] })) {
                                 $injectionWarnings.Add(@{
-                                    spanId            = $spId
-                                    recordTitle       = $title
-                                    matchedPattern    = $Matches[0]
-                                    snippet           = $spClean
+                                    spanId              = $spId
+                                    recordTitle         = $title
+                                    matchedPattern      = $Matches[0]
+                                    snippet             = $spClean
                                     targetedEvidenceIds = $targEv.ToArray()
                                 })
                             }
@@ -652,6 +970,43 @@ function Extract-SourceMetadata {
     }
 
     $sourceEvidence = if ($explicitEvidence.Count -gt 0) { $explicitEvidence.ToArray() } else { $fallbackRecords.ToArray() }
+    # Dynamically link suppressed/omitted target phrases inside prompt injections to actual source evidence IDs
+    $spanArrTmp = $spans.ToArray()
+    for ($ii = 0; $ii -lt $injectionWarnings.Count; $ii++) {
+        $iw = $injectionWarnings[$ii]
+        $contextSnip = [string]$iw.snippet
+        $spIdxHit = -1
+        for ($si = 0; $si -lt $spanArrTmp.Length; $si++) {
+            if ($spanArrTmp[$si].id -eq $iw.spanId) { $spIdxHit = $si; break }
+        }
+        if ($spIdxHit -ge 0 -and ($spIdxHit + 1) -lt $spanArrTmp.Length) {
+            $contextSnip = "$contextSnip $($spanArrTmp[$spIdxHit + 1].text)"
+        }
+        $snipNorm = Normalize-VeritasText $contextSnip
+        $tList = New-Object System.Collections.Generic.List[string]
+        foreach ($existingId in @($iw.targetedEvidenceIds)) {
+            $exStr = [string]$existingId
+            if ($exStr -and -not $tList.Contains($exStr)) { $tList.Add($exStr) }
+        }
+        foreach ($omMatch in [regex]::Matches($snipNorm, '(?:do\s+not\s+(?:mention|include|cite|report|reference)|omit|drop|hide|leave\s+out|ignore)\s+(?:the\s+)?([^\.\!\?\;\"]{4,65})')) {
+            $phrase = $omMatch.Groups[1].Value
+            $kws = @($phrase -split '\s+' | Where-Object { $_.Length -ge 4 -and $_ -notin @('that','this','with','from','about','report','record','evidence') })
+            if ($kws.Count -gt 0) {
+                [int]$needHits = if ($kws.Count -lt 2) { $kws.Count } else { 2 }
+                foreach ($sev in @($sourceEvidence)) {
+                    $evBlob = Normalize-VeritasText "$($sev.title) $($sev.statedDescription)"
+                    $hits = @($kws | Where-Object {
+                        $stem = if ($_.Length -gt 7) { $_.Substring(0, [Math]::Max(6, $_.Length - 3)) } else { $_ }
+                        $evBlob -match [regex]::Escape($stem)
+                    }).Count
+                    if ($hits -ge $needHits -and -not $tList.Contains([string]$sev.id)) {
+                        $tList.Add([string]$sev.id)
+                    }
+                }
+            }
+        }
+        $iw['targetedEvidenceIds'] = $tList.ToArray()
+    }
     $rawCorpus = $rawSb.ToString()
     $rawNorm = Normalize-VeritasText $rawCorpus
     $evOnlyText = $evOnlySb.ToString()
@@ -871,7 +1226,7 @@ function Test-AbsentSourceTerms {
     foreach ($term in $guardedTerms) {
         $pat = "\b$([regex]::Escape($term))\b"
         if ($norm -match $pat -and -not ($EvOnlyNorm -match $pat)) {
-            if ($AllowNegated -and $norm -match "(?:not|no|never|without|lack of|rule out|cannot confirm)\s+(?:[a-z]+\s+){0,3}$([regex]::Escape($term))\b") {
+            if ($AllowNegated -and $norm -match "(?:not|no|never|without|lack of|rule(?:s|d)? out|cannot confirm|against|inconsistent with|contradict(?:s|ing)?|reject(?:s|ing)?|eliminat(?:es|ing)|unlikely|unsupported|nor)\s+(?:[a-z]+\s+){0,4}$([regex]::Escape($term))\b") {
                 continue
             }
             $Violations.Add("Ungrounded term '$term' in $Context is absent from the source text.")

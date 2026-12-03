@@ -725,11 +725,21 @@
 
   function renderSuspectCards(susp, elims, disps) {
     const detCards = state.stageResults.verdict?.suspectCards || state.parsed?.suspectCards || [];
+    const normSus = (x) => String(x || '').toLowerCase()
+      .replace(/^suspect\s+[a-z]\s*[—–\-:]\s*/i, '')
+      .replace(/\|.*$/, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const matchSus = (a, b) => {
+      const na = normSus(a), nb = normSus(b);
+      if (!na || !nb) return false;
+      return na === nb || (na.length >= 4 && nb.length >= 4 && (na.includes(nb) || nb.includes(na)));
+    };
     const list = (Array.isArray(susp) && susp.length) ? susp : detCards;
     el.suspectsHost.innerHTML = (list || []).map((s) => {
-      const dMatch = (disps || []).find((d) => String(d.name || '').toLowerCase() === String(s.name || '').toLowerCase());
-      const eMatch = (elims || []).find((e) => String(e.name || '').toLowerCase() === String(s.name || '').toLowerCase());
-      const cMatch = (detCards || []).find((c) => String(c.name || '').toLowerCase() === String(s.name || '').toLowerCase());
+      const dMatch = (disps || []).find((d) => matchSus(d.name, s.name));
+      const eMatch = (elims || []).find((e) => matchSus(e.name, s.name));
+      const cMatch = (detCards || []).find((c) => matchSus(c.name, s.name));
       const rawGrade = String(eMatch?.grade || cMatch?.clearanceGrade || (dMatch?.disposition === 'CLEARED' ? 'cleared' : (dMatch?.disposition === 'ACTIVE_SUSPECT' ? 'not cleared' : 'indeterminate'))).toLowerCase();
       const grade = ['cleared', 'probably cleared', 'not cleared', 'indeterminate'].includes(rawGrade) ? rawGrade : 'indeterminate';
       const badgeCls = grade === 'cleared' ? 'cleared' : (grade === 'probably cleared' ? 'probably-cleared' : (grade === 'not cleared' ? 'active' : 'insufficient'));
@@ -1582,7 +1592,25 @@
           });
           const data = await res.json();
           if (data.ok) {
-            state.evidence.push({ title: f.name, type: 'document', content: data.text });
+            if (state.evidence.length === 1 && !String(state.evidence[0].content || '').trim()) {
+              state.evidence = [{ title: f.name, type: 'document', content: data.text }];
+            } else {
+              state.evidence.push({ title: f.name, type: 'document', content: data.text });
+            }
+            const curTitle = String(el.caseTitleInput.value || '').trim();
+            if (!curTitle || curTitle === 'Untitled Investigation') {
+              const lines = String(data.text || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+              let derivedTitle = lines[0] || f.name.replace(/\.[^.]+$/, '');
+              if (lines[1] && derivedTitle.length < 48 && !/^Advanced\s+Forensic|^STATUS:|^\d+\./i.test(lines[1])) {
+                derivedTitle = `${derivedTitle} ${lines[1]}`.replace(/\s+/g, ' ').trim();
+              }
+              el.caseTitleInput.value = derivedTitle.slice(0, 120);
+              const cm = derivedTitle.match(/\bCASE\s*FILE\s*(\d+)\b/i);
+              if (cm) {
+                el.caseStamp.textContent = `CASE-${cm[1]}`;
+                state.activeCaseMeta = { ...(state.activeCaseMeta || {}), caseNumber: `CASE-${cm[1]}` };
+              }
+            }
             if (data.parseCompleteness !== 'complete') {
               el.pipelineStatusMsg.textContent = `Ingest notice (${f.name}): ${(data.warnings || []).join(' ')}`;
             }
@@ -1590,7 +1618,12 @@
             setError(data.error || `Failed to ingest ${f.name}`);
           }
         } else {
-          state.evidence.push({ title: f.name, type: 'document', content: await f.text() });
+          const rawTxt = await f.text();
+          if (state.evidence.length === 1 && !String(state.evidence[0].content || '').trim()) {
+            state.evidence = [{ title: f.name, type: 'document', content: rawTxt }];
+          } else {
+            state.evidence.push({ title: f.name, type: 'document', content: rawTxt });
+          }
         }
       }
       renderRecords(); runParsePreview();

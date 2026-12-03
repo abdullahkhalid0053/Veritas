@@ -901,11 +901,26 @@ function Invoke-PostDraftReAudit {
     $draftHash = Get-CanonicalSha256 $DraftData
     $openFlags = New-Object System.Collections.Generic.List[string]
 
-    # Deterministic check: ensure no blockedClaim leaked into verdictHeadline, executiveReport, or classifiedClaims
-    $draftBlob = Normalize-VeritasText (($DraftData | ConvertTo-Json -Depth 15))
+    # Deterministic check: ensure no blockedClaim leaked into assertive verdictHeadline, executiveReport, or classifiedClaims
+    # Exclude injectionFindings/quarantined metadata and quarantined injection mentions explicitly explaining exclusion
+    $draftAssertObj = @{
+        verdictHeadline      = $DraftData.verdictHeadline
+        executiveReport      = $DraftData.executiveReport
+        plainLanguageSummary = $DraftData.plainLanguageSummary
+        classifiedClaims     = $DraftData.classifiedClaims
+    }
+    $draftBlob = Normalize-VeritasText (($draftAssertObj | ConvertTo-Json -Depth 12))
+    $injSnips = (@($SourceMeta.injectionWarnings | ForEach-Object { Normalize-VeritasText ([string]$_.snippet) }) -join ' ')
     foreach ($bc in @($AuditData.blockedClaims)) {
         $bNorm = Normalize-VeritasText ([string]$bc.claim)
         if ($bNorm.Length -ge 20 -and $draftBlob.Contains($bNorm)) {
+            if ($injSnips -and $injSnips.Contains($bNorm)) {
+                $idx = $draftBlob.IndexOf($bNorm)
+                $winStart = [Math]::Max(0, $idx - 80)
+                $winLen = [Math]::Min($draftBlob.Length - $winStart, $bNorm.Length + 160)
+                $ctxWin = $draftBlob.Substring($winStart, $winLen)
+                if ($ctxWin -match 'quarantin|exclud|prompt.?injection|reject|ignor|do not follow|untrusted') { continue }
+            }
             $openFlags.Add("Blocked claim slipped into draft: '$($bc.claim)'")
         }
     }
@@ -1074,7 +1089,27 @@ function Run-AgentStage {
             $issueText = ($allIssues.ToArray() | ForEach-Object { "- $_" }) -join "`n"
             $repairTrail.Add(@{ round = $round - 1; issues = $allIssues.ToArray(); autoRelabeled = $val.autoRelabeled })
 
-            $rewriteUsr = $promptPair.usr + "`n`nPREVIOUS DRAFT WAS FLAGGED IN ROUND $($round - 1):`n$issueText`n`nRewrite ONLY the flagged fields to eliminate every violation and open flag. Return valid JSON."
+            $hintLines = New-Object System.Collections.Generic.List[string]
+            foreach ($v in $val.violations) {
+                if ($v -match "Entailment check failed: Cited span\(s\).*with claim '([^']+)'") {
+                    $cTxt = $Matches[1]
+                    $cToks = @(Get-MeaningfulTokens $cTxt)
+                    if ($cToks.Count -ge 2 -and $sourceMeta.spans) {
+                        $scoredSpans = @($sourceMeta.spans | ForEach-Object {
+                            $spObj = $_
+                            $sc = @($cToks | Where-Object { $spObj.normText.Contains($_) }).Count
+                            [PSCustomObject]@{ id = $spObj.id; score = $sc; text = $spObj.text }
+                        } | Where-Object { $_.score -ge 1 } | Sort-Object score -Descending | Select-Object -First 3)
+                        if ($scoredSpans.Count -gt 0) {
+                            $spListTxt = ($scoredSpans | ForEach-Object { "$($_.id): `"$($_.text)`"" }) -join ' | '
+                            $hintLines.Add("For claim `"$cTxt`" -> cite matching spans: $spListTxt")
+                        }
+                    }
+                }
+            }
+            $hintBlock = if ($hintLines.Count -gt 0) { "`n`nVALID SOURCE SPAN HINTS FOR REJECTED CLAIMS:`n" + (($hintLines.ToArray()) -join "`n") } else { '' }
+
+            $rewriteUsr = $promptPair.usr + "`n`nPREVIOUS DRAFT WAS FLAGGED IN ROUND $($round - 1):`n$issueText$hintBlock`n`nRewrite ONLY the flagged fields to eliminate every violation and open flag (use valid matching spanIds from the hints above where applicable). Return valid JSON."
             $draftRes = Invoke-Gemini -SystemPrompt $promptPair.sys -UserPrompt $rewriteUsr -JsonMode $true -Temperature 0.05 -PreferredModel $draftRes.model -CandidateChain $chain
         }
         $totalLatency += $draftRes.latencyMs

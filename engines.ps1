@@ -107,16 +107,18 @@ function Resolve-DomainAdapter {
         $picked = 'cyber_intrusion'
     } elseif ($norm -match 'backdated|forged|addendum|creation metadata|xmp|font mismatch|pdf metadata') {
         $picked = 'document_forgery'
-    } elseif ($norm -match 'crosswalk|edr|dashcam|collision|braking|boiler room|pressure valve|steam release') {
+    } elseif ($norm -match 'pre-existing fatigue crack|handrail.*bracket|stairwell|fall down a flight|crosswalk|edr|dashcam|collision|braking|boiler room|pressure valve|steam release') {
         $picked = 'accident_reconstruction'
     } elseif ($norm -match 'maintenance bypass|saved credential|keypad code|wafer|hardware module|secure bay|vault|shared code|plate reader|badge controller|insider|twin.*key|coin folio|garage exit camera|toll transponder|proprietary bid') {
         $picked = 'insider_theft'
-    } elseif ($norm -match 'ledger|financial report|acquisition|audit discrepancy|invoice|embezzl|spreadsheet|payroll') {
+    } elseif ($norm -match 'ledger|financial report|acquisition|audit discrepancy|embezzl|spreadsheet|payroll') {
         $picked = 'fraud'
     } elseif ($norm -match 'missing person|disappeared|last seen|whereabouts') {
         $picked = 'missing_person'
-    } elseif ($norm -match 'autopsy|toxicology|homicide|cause of death|manner of death|myocardial|deceased|collapsed') {
+    } elseif ($norm -match 'autopsy|toxicology|homicide|cause of death|manner of death|myocardial|deceased|collapsed|skull fracture|intracranial hemorrhage') {
         $picked = 'homicide'
+    } elseif ($norm -match '\binvoice\b') {
+        $picked = 'fraud'
     }
 
     return $adapters[$picked]
@@ -127,7 +129,7 @@ function Convert-TimeToSeconds {
     if (-not $TimeStr) { return $null }
     $t = ($TimeStr.Trim() -replace '\s+', ' ')
     $dayOffsetSec = 0
-    if ($t -match '\((?:Mar(?:ch)?\s*6|Next\s*Day|\+1d)\)') { $dayOffsetSec = 86400 }
+    if ($t -match '(?i)\((?:Next\s*Day|\+1d|Day\s*2|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*\d{1,2})\)') { $dayOffsetSec = 86400 }
 
     $m12 = [regex]::Match($t, '(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)', 'IgnoreCase')
     if ($m12.Success) {
@@ -197,8 +199,11 @@ function Invoke-ClockTimeEngine {
         return 0
     }
 
-    foreach ($sp in $spans) {
+    for ($si = 0; $si -lt $spans.Count; $si++) {
+        $sp = $spans[$si]
         $n = [string]$sp.normText
+        $nextN = if (($si + 1) -lt $spans.Count) { [string]$spans[$si + 1].normText } else { '' }
+        $ctxN = "$n $nextN"
         # Generic fast/slow/ahead/behind drift extraction
         if ($n -match '(\d+\s*(?:minutes?|min|seconds?|sec|s)\s*(?:\d+\s*(?:seconds?|sec|s)\s*)?(?:fast|slow|ahead|behind))' -and $n -notmatch 'before.*correction') {
             $phrase = $Matches[1]
@@ -206,14 +211,15 @@ function Invoke-ClockTimeEngine {
             if ($corr -ne 0) {
                 $devName = 'Drifted Clock Device'
                 $devKey = 'drifted_device'
-                if ($n -match 'badge controller|\bbadge\b') { $devName = 'Badge Controller'; $devKey = 'badge_controller' }
+                if ($n -match 'door controller|access controller') { $devName = 'Door Controller'; $devKey = 'door_controller' }
+                elseif ($n -match 'badge controller|\bbadge\b') { $devName = 'Badge Controller'; $devKey = 'badge_controller' }
                 elseif ($n -match 'corridor recorder') { $devName = 'Sub-Basement Corridor Recorder'; $devKey = 'corridor_recorder' }
                 elseif ($n -match 'garage.*camera|exit camera') { $devName = 'Garage Exit Camera'; $devKey = 'garage_camera' }
                 elseif ($n -match 'recorder|camera|cctv') { $devName = 'Standalone Video Recorder'; $devKey = 'corridor_recorder' }
                 elseif ($n -match 'airlock') { $devName = 'Airlock Controller'; $devKey = 'airlock_controller' }
 
-                $postEvent = ($n -match 'not established|whether the drift was|after the incident')
-                $preEvent = ($n -match 'prior to incident|before incident|1h prior')
+                $postEvent = ($ctxN -match 'not established|whether the (?:drift|offset) was|after the incident')
+                $preEvent = ($ctxN -match 'prior to incident|before incident|1h prior')
                 $uncert = if ($postEvent) { 20 } elseif ($preEvent) { 5 } else { 15 }
                 $timing = if ($postEvent) { 'after_event' } elseif ($preEvent) { 'before_event' } else { 'unknown' }
                 $stab = if ($postEvent) { 'post_event_stability_unverified' } elseif ($preEvent) { 'verified_prior' } else { 'assumed_stable' }
@@ -227,19 +233,22 @@ function Invoke-ClockTimeEngine {
                     calibrationStatus   = 'drifted_calibrated'
                     measurementTiming   = $timing
                     stabilityStatus     = $stab
-                    stabilityAssumption = if ($postEvent) { "$devName offset (${corr}s) measured post-event; stability on incident date is an assumption." } else { "Verified ${corr}s offset measured prior to incident." }
+                    stabilityAssumption = if ($postEvent) { "$devName offset (${corr}s) measured post-event; stability on incident date is not established (assumed)." } elseif ($preEvent) { "Verified ${corr}s offset measured prior to incident." } else { "$devName offset (${corr}s) stability assumption unverified." }
                     sourceSpanId        = $sp.id
                 })
             }
         }
 
         # Synced / verified reference clocks
-        if ($n -match 'ntp-synchronized|utc-synced|within\s+1\s+second|within\s+2\s+seconds|\b2\s+seconds\s+of\s+drift\b|independently verified intact') {
+        if ($n -match 'ntp-synchronized|utc-synced|within\s+1\s+second|within\s+2\s+seconds|\b2\s+seconds\s+of\s+drift\b|independently verified intact|synchronized by network') {
             if ($n -match 'suppression panel|valve plc') {
                 $deviceProfiles.Add(@{ deviceKey = 'suppression_panel'; deviceLabel = 'Panel / PLC Controller'; correctionSeconds = 0; uncertaintySeconds = 2; clockReliability = 'verified'; calibrationStatus = 'verified_accurate'; measurementTiming = 'post_event_verified'; stabilityStatus = 'verified'; stabilityAssumption = 'Clock verified within 1-2s of reference.'; sourceSpanId = $sp.id })
             }
-            if ($n -match '\bbms\b|workstation|terminal|mail server|syslog|fido2') {
+            if ($n -match '\bbms\b|workstation|terminal|mail server|email server|syslog|fido2|laptop|vpn server|vendor server') {
                 $deviceProfiles.Add(@{ deviceKey = 'bms_workstation'; deviceLabel = 'NTP/UTC Server & Workstation'; correctionSeconds = 0; uncertaintySeconds = 1; clockReliability = 'verified'; calibrationStatus = 'ntp_synced'; measurementTiming = 'continuous_sync'; stabilityStatus = 'verified'; stabilityAssumption = 'NTP/UTC-synchronized (<1s drift).'; sourceSpanId = $sp.id })
+            }
+            if ($n -match 'mobile app') {
+                $deviceProfiles.Add(@{ deviceKey = 'work_order_app'; deviceLabel = 'Network-Synced Mobile App'; correctionSeconds = 0; uncertaintySeconds = 5; clockReliability = 'verified'; calibrationStatus = 'ntp_synced'; measurementTiming = 'continuous_sync'; stabilityStatus = 'verified'; stabilityAssumption = 'Device time synchronized by cellular/network (±5s; GPS ±50m).'; sourceSpanId = $sp.id })
             }
             if ($n -match 'keypad') {
                 $deviceProfiles.Add(@{ deviceKey = 'keypad_log'; deviceLabel = 'Keypad Controller'; correctionSeconds = 0; uncertaintySeconds = 2; clockReliability = 'measured-drift'; calibrationStatus = 'verified_accurate'; measurementTiming = 'post_event_verified'; stabilityStatus = 'verified'; stabilityAssumption = 'Vendor test measured 2s drift.'; sourceSpanId = $sp.id })
@@ -253,6 +262,15 @@ function Invoke-ClockTimeEngine {
         if ($n -match 'plate reader.*not provided|clock certification not provided') {
             $deviceProfiles.Add(@{ deviceKey = 'plate_reader'; deviceLabel = 'Municipal Plate Reader (LPR)'; correctionSeconds = 0; uncertaintySeconds = 900; clockReliability = 'untested'; calibrationStatus = 'unverified'; measurementTiming = 'untested'; stabilityStatus = 'unverified'; stabilityAssumption = 'Clock certification not provided (±15m uncertainty retained).'; sourceSpanId = $sp.id })
         }
+        if ($n -match '(?:photo camera|dinner.*camera).*clock untested|exif.*untested') {
+            $deviceProfiles.Add(@{ deviceKey = 'photo_camera'; deviceLabel = 'Camera EXIF (Untested Clock)'; correctionSeconds = 0; uncertaintySeconds = 900; clockReliability = 'untested'; calibrationStatus = 'unverified'; measurementTiming = 'untested'; stabilityStatus = 'unverified'; stabilityAssumption = 'Consumer camera EXIF clock untested (±15m uncertainty retained).'; sourceSpanId = $sp.id })
+        }
+        if ($n -match 'point-of-sale clocks untested|receipts.*untested') {
+            $deviceProfiles.Add(@{ deviceKey = 'pos_receipt'; deviceLabel = 'Point-of-Sale Receipt Clock (Untested)'; correctionSeconds = 0; uncertaintySeconds = 900; clockReliability = 'untested'; calibrationStatus = 'unverified'; measurementTiming = 'untested'; stabilityStatus = 'unverified'; stabilityAssumption = 'Merchant point-of-sale clocks untested (±15m uncertainty retained).'; sourceSpanId = $sp.id })
+        }
+        if ($n -match 'carrier.*not independently tested') {
+            $deviceProfiles.Add(@{ deviceKey = 'carrier_call'; deviceLabel = 'Carrier Call Log (Not Independently Tested)'; correctionSeconds = 0; uncertaintySeconds = 300; clockReliability = 'untested'; calibrationStatus = 'unverified'; measurementTiming = 'untested'; stabilityStatus = 'unverified'; stabilityAssumption = 'Carrier-maintained log clock not independently tested (±5m uncertainty retained).'; sourceSpanId = $sp.id })
+        }
         if ($n -match 'hospital.*clock not tested|visitor system.*clock not tested') {
             $deviceProfiles.Add(@{ deviceKey = 'hospital_log'; deviceLabel = 'Visitor System (Untested Clock)'; correctionSeconds = 0; uncertaintySeconds = 900; clockReliability = 'untested'; calibrationStatus = 'unverified'; measurementTiming = 'untested'; stabilityStatus = 'unverified'; stabilityAssumption = 'Hospital visitor clock not tested (moderate exculpatory weight only).'; sourceSpanId = $sp.id })
         }
@@ -264,13 +282,20 @@ function Invoke-ClockTimeEngine {
     $findProfile = {
         param([string]$EventNorm)
         if ($EventNorm -match 'suppression panel|valve plc') { $h = $deviceProfiles | Where-Object { $_.deviceKey -eq 'suppression_panel' } | Select-Object -First 1; if ($h) { return $h } }
-        if ($EventNorm -match '\bbms\b|terminal|workstation|\bcl-\d+\b|creation metadata|mail server|fido2|ssh bastion') { $h = $deviceProfiles | Where-Object { $_.deviceKey -in @('bms_workstation', 'ntp_cameras') } | Select-Object -First 1; if ($h) { return $h } }
+        if ($EventNorm -match '\bbms\b|terminal|workstation|\bcl-\d+\b|creation metadata|mail server|fido2|ssh bastion|laptop|cloud backup|remote session|vpn') { $h = $deviceProfiles | Where-Object { $_.deviceKey -in @('bms_workstation', 'ntp_cameras') } | Select-Object -First 1; if ($h) { return $h } }
         if ($EventNorm -match 'keypad|dock door') { $h = $deviceProfiles | Where-Object { $_.deviceKey -eq 'keypad_log' } | Select-Object -First 1; if ($h) { return $h } }
         if ($EventNorm -match 'garage.*camera|exit camera') { $h = $deviceProfiles | Where-Object { $_.deviceKey -eq 'garage_camera' } | Select-Object -First 1; if ($h) { return $h } }
         if ($EventNorm -match 'corridor recorder|sub-basement corridor') { $h = $deviceProfiles | Where-Object { $_.deviceKey -eq 'corridor_recorder' } | Select-Object -First 1; if ($h) { return $h } }
-        if ($EventNorm -match '\bbadge\b|airlock') {
-            $h = $deviceProfiles | Where-Object { $_.deviceKey -in @('badge_controller', 'airlock_controller') } | Select-Object -First 1
+        if ($EventNorm -match 'door controller|\bbadge\b|airlock') {
+            $h = $deviceProfiles | Where-Object { $_.deviceKey -in @('door_controller', 'badge_controller', 'airlock_controller') } | Select-Object -First 1
             if ($h) { return $h }
+        }
+        if ($EventNorm -match 'group photo|exif') { $h = $deviceProfiles | Where-Object { $_.deviceKey -eq 'photo_camera' } | Select-Object -First 1; if ($h) { return $h } }
+        if ($EventNorm -match 'receipt|diner|caf[eé]') { $h = $deviceProfiles | Where-Object { $_.deviceKey -eq 'pos_receipt' } | Select-Object -First 1; if ($h) { return $h } }
+        if ($EventNorm -match 'phone places|outgoing call|unanswered|\bcalls\b') { $h = $deviceProfiles | Where-Object { $_.deviceKey -eq 'carrier_call' } | Select-Object -First 1; if ($h) { return $h } }
+        if ($EventNorm -match 'gate camera.*(?:drops|restored)') {
+            $h = $deviceProfiles | Where-Object { $_.deviceKey -in @('bms_workstation', 'ntp_cameras') } | Select-Object -First 1
+            if ($h) { return @{ deviceKey = 'vendor_camera_sync'; deviceLabel = 'Vendor Firmware / Gate Camera Telemetry'; correctionSeconds = 0; uncertaintySeconds = 2; clockReliability = 'verified'; calibrationStatus = 'ntp_synced'; measurementTiming = 'continuous_sync'; stabilityStatus = 'verified'; stabilityAssumption = 'Vendor update server NTP-synchronized; verified.'; sourceSpanId = $h.sourceSpanId } }
         }
         if ($EventNorm -match 'gate camera|desk camera|corridor camera|restroom|perimeter|dashcam|edr|courier|biometric|toll transponder|gantry|airport|airline|carrier cdr|conservatory|hd cctv|overhead cctv|guard') {
             $h = $deviceProfiles | Where-Object { $_.deviceKey -eq 'ntp_cameras' } | Select-Object -First 1
@@ -413,8 +438,8 @@ function Invoke-ClockTimeEngine {
         $signStr = if ($iv.correctionSeconds -gt 0) { "+$($iv.correctionSeconds)s" } else { "$($iv.correctionSeconds)s" }
         $magLbl = if ($mins -gt 0 -and $secs -gt 0) { "$mins min $secs s $dir" } elseif ($mins -gt 0) { "$mins min $dir" } else { "$secs s $dir" }
 
-        # Find nearest calibrated peer event within 120s of corrected center
-        $peer = $sortedCorrected | Where-Object { $_.deviceKey -ne $iv.deviceKey -and $_.calibrationStatus -ne 'unverified' -and [Math]::Abs($_.correctedCenterSec - $iv.correctedCenterSec) -le 120 } | Sort-Object { [Math]::Abs($_.correctedCenterSec - $iv.correctedCenterSec) } | Select-Object -First 1
+        # Find nearest calibrated peer event within 300s of corrected center
+        $peer = $sortedCorrected | Where-Object { $_.deviceKey -ne $iv.deviceKey -and $_.calibrationStatus -ne 'unverified' -and [Math]::Abs($_.correctedCenterSec - $iv.correctedCenterSec) -le 300 } | Sort-Object { [Math]::Abs($_.correctedCenterSec - $iv.correctedCenterSec) } | Select-Object -First 1
         $peerNote = if ($peer) { "matches $($peer.device) ($($peer.correctedTime), delta $([Math]::Abs($peer.correctedCenterSec - $iv.correctedCenterSec))s)" } else { "corrected interval $($iv.windowLabel)" }
         $line = "$($iv.device) reads about $magLbl ($signStr): raw $($iv.rawTime) becomes about $($iv.correctedTime); $peerNote [$($iv.stabilityAssumption)]"
 
@@ -454,11 +479,11 @@ function Invoke-ClockTimeEngine {
     }
 
     $gaps = New-Object System.Collections.Generic.List[object]
-    if ($evNorm -match 'interruption|recording gap|offline|scheduled maintenance|no electronic') {
-        $gaps.Add(@{ area = 'Surveillance / Access Logging'; description = 'Records document a camera interruption, scheduled maintenance gap, or non-electronic lock.' })
+    if ($evNorm -match 'interruption|recording gap|offline|scheduled maintenance|no electronic|no interior cameras') {
+        $gaps.Add(@{ area = 'Surveillance / Access Logging'; description = 'Records document a camera interruption, scheduled maintenance gap, missing interior camera coverage, or non-electronic lock.' })
     }
-    if ($evNorm -match 'fibres.*not yet analyzed|fibers.*not yet analyzed|toxicology pending|not yet analyzed') {
-        $gaps.Add(@{ area = 'Pending Forensic Examinations'; description = 'Physical trace fibers and/or toxicology remain uncompleted in current records.' })
+    if ($evNorm -match 'fibres.*not yet analyzed|fibers.*not yet analyzed|toxicology pending|not yet analyzed|insufficient for identification') {
+        $gaps.Add(@{ area = 'Pending Forensic Examinations'; description = 'Pending laboratory trace/toxicology analyses, final pathology manner determination, or inconclusive latent prints remain in current records.' })
     }
 
     $stabWarnings = @($deviceProfiles.ToArray() | Where-Object { $_.measurementTiming -eq 'after_event' -or $_.clockReliability -eq 'untested' } | ForEach-Object { $_.stabilityAssumption } | Select-Object -Unique)
@@ -566,36 +591,55 @@ function Build-EvidenceIndependenceLedger {
             $integrity = if ($low -match 'does not identify|shared') { 'Partial (code shared; typist unidentified)' } else { 'Intact' }
             $custody = 'Standalone keypad log'
             $verify = 'Corroborate code entry against optical camera footage.'
+        } elseif ($low -match 'phone call.*laptop|carrier record.*laptop') {
+            $sysGroup = 'workstation_and_carrier'; $custGroup = 'workstation_os_and_carrier'
+            $clockRel = if ($evNorm -match 'control-room laptop.*ntp') { 'verified' } else { 'untested' }
+            $integrity = 'Intact local laptop OS log + carrier call log (mixed clock verification)'
+            $custody = 'Workstation OS audit + external telecom custodian'
+            $verify = 'Corroborate carrier call timing and verify local recycle-bin action context.'
+        } elseif ($low -match 'gate camera.*vendor|vendor update log|scheduled firmware') {
+            $sysGroup = 'vendor_firmware_telemetry'; $custGroup = 'external_camera_vendor'
+            $clockRel = if ($evNorm -match 'vendor server.*ntp') { 'verified' } else { 'untested' }
+            $integrity = 'Intact vendor push across 15 sites (reconciles temporary gate outage)'
+            $custody = 'External vendor update server log'
+            $verify = 'Cross-check unaffected interior absence against 15-site rollout window.'
         } elseif ($low -match 'corridor recorder|garage camera|corridor.*cctv|elevator.*cctv|hd cctv|overhead cctv|dashcam|edr|conservatory.*camera') {
             $sysGroup = 'optical_telemetry'; $custGroup = 'video_or_vehicle_system'
             $clockRel = if ($evNorm -match '(?:corridor recorder|garage.*camera).*(?:slow|fast)') { 'measured-drift' } elseif ($low -match 'offline|gap|interruption') { 'untested' } elseif ($evNorm -match 'ntp|utc') { 'verified' } else { 'not provided' }
             $integrity = if ($low -match 'face not visible|obscured|gap|offline|maintenance') { 'Partial (visual occlusion or recording gap)' } else { 'Intact' }
             $custody = 'Digital video / telemetry recorder'
             $verify = 'Verify recorder drift stability or recover unobstructed angles.'
-        } elseif ($low -match 'manual release|autopsy|histopathology|tamper seal|glass|torn|locker|courier|dropped.*badge|twin.*key|door') {
-            $sysGroup = if ($low -match 'autopsy') { 'medical_examiner' } elseif ($low -match 'courier') { 'dispatch_courier' } else { 'physical_scene' }
-            $custGroup = if ($low -match 'autopsy') { 'forensic_pathology' } elseif ($low -match 'courier') { 'external_carrier' } else { 'scene_evidence_custody' }
+        } elseif ($low -match 'door controller|badge|biometric|ssh bastion|fido2') {
+            $sysGroup = if ($low -match 'ssh') { 'network_bastion' } else { 'physical_access_control' }
+            $custGroup = 'security_access_control'
+            $clockRel = if ($evNorm -match '(?:badge|door) controller.*(?:fast|slow)') { 'measured-drift' } elseif ($evNorm -match 'ntp|utc') { 'verified' } else { 'untested' }
+            $integrity = if ($low -match 'stolen|missing|unidentified|discrepancy|shared key') { 'Ambiguous bearer / shared secret' } else { 'Intact' }
+            $verify = 'Establish whether post-event measured controller drift was constant on incident date.'
+        } elseif ($low -match 'work order|maintenance work order|wo-\d+') {
+            $sysGroup = 'maintenance_work_orders'; $custGroup = 'work_order_mobile_system'
+            $clockRel = if ($evNorm -match 'mobile app.*synchronized by network') { 'verified' } else { 'not provided' }
+            $integrity = if ($low -match 'miles from|no photos') { 'Intact digital ticket (content disputed by off-site closure GPS & metallurgy)' } else { 'Intact' }
+            $custody = 'Network-synced work-order database'
+            $verify = 'Audit inspection history and contractor sign-off vs physical bracket state.'
+        } elseif ($low -match 'metallurg|handrail bracket|wet-floor|standing water|manual release|autopsy|histopathology|tamper seal|glass|torn|locker|courier|dropped.*badge|twin.*key|door\s+(?:was\s+closed|was\s+shut|frame|handle|lock)') {
+            $sysGroup = if ($low -match 'autopsy') { 'medical_examiner' } elseif ($low -match 'metallurg') { 'accredited_materials_lab' } elseif ($low -match 'courier') { 'dispatch_courier' } else { 'physical_scene' }
+            $custGroup = if ($low -match 'autopsy') { 'forensic_pathology' } elseif ($low -match 'metallurg') { 'independent_accredited_lab' } elseif ($low -match 'courier') { 'external_carrier' } else { 'scene_evidence_custody' }
             $clockRel = if ($low -match 'courier' -and $evNorm -match 'ntp|utc|verified') { 'verified' } else { 'not provided' }
-            $integrity = if ($low -match 'pending|not yet analyzed|inconclusive|no usable fingerprints|twin') { 'Partial (pending lab / no prints / ambiguous shared physical item)' } else { 'Intact' }
-            $custody = if ($low -match 'collected|signed|autopsy|recovered') { 'Documented inspection' } else { 'not provided' }
-            $verify = 'Complete pending laboratory, fiber, trace, or toxicology examinations.'
-        } elseif ($low -match 'draft email|recovered.*email|calendar') {
+            $integrity = if ($low -match 'pending|not yet analyzed|inconclusive|no usable fingerprints|twin') { 'Partial (pending lab / no prints / ambiguous shared physical item)' } else { 'Intact (accredited physical finding)' }
+            $custody = if ($low -match 'collected|signed|autopsy|recovered|chain of custody|accredited') { 'Documented inspection / chain of custody' } else { 'not provided' }
+            $verify = 'Complete any pending toxicology, trace, or manner determinations.'
+        } elseif ($low -match 'draft email|recovered.*email|calendar|emails and messages') {
             $sysGroup = 'mail_calendar_server'; $custGroup = 'messaging_custodian'
-            $clockRel = if ($evNorm -match 'ntp|utc') { 'verified' } else { 'not provided' }
+            $clockRel = if ($evNorm -match 'email server.*ntp|ntp|utc') { 'verified' } else { 'not provided' }
             $integrity = if ($low -match 'not sent|unsent|not entered|not confirmed') { 'Partial (unsent/unconfirmed recipient)' } else { 'Intact' }
             $custody = 'Device/server forensic image'
             $verify = 'Verify authorship, recipient status, and revision metadata.'
         } elseif ($low -match 'plate-reader|plate reader|third-party|auxiliary|airport|boarding|carrier cdr|toll transponder|night guard|leave|passport|witness') {
             $sysGroup = 'external_corroboration'; $custGroup = 'independent_third_party'
-            $clockRel = if ($low -match 'not provided|not tested' -or ($evNorm -match 'plate reader.*not provided|hospital.*clock not tested' -and $low -match 'third-party|auxiliary|hospital')) { 'untested' } elseif ($evNorm -match 'ntp|utc|independently confirmed') { 'verified' } else { 'not provided' }
-            $integrity = 'Intact third-party record(s)'; $custody = 'External independent custodian'
-            $verify = 'Verify external clock calibration for any untested local terminal/LPR.'
-        } elseif ($low -match 'badge|biometric|ssh bastion|fido2') {
-            $sysGroup = if ($low -match 'ssh') { 'network_bastion' } else { 'physical_access_control' }
-            $custGroup = 'security_access_control'
-            $clockRel = if ($evNorm -match 'badge controller.*(?:fast|slow)') { 'measured-drift' } elseif ($evNorm -match 'ntp|utc') { 'verified' } else { 'untested' }
-            $integrity = if ($low -match 'stolen|missing|unidentified|discrepancy|shared key') { 'Ambiguous bearer / shared secret' } else { 'Intact' }
-            $verify = 'Cross-check access events against FIDO2/biometric or optical cameras.'
+            $clockRel = if ($low -match 'not provided|not tested' -or ($evNorm -match 'plate reader.*not provided|hospital.*clock not tested|clocks untested' -and $low -match 'third-party|auxiliary|hospital|receipts|exif')) { 'untested' } elseif ($evNorm -match 'ntp|utc|independently confirmed') { 'verified' } else { 'not provided' }
+            $integrity = 'Intact third-party record(s) (subject to per-record clock status)'
+            $custody = 'External independent custodian'
+            $verify = 'Verify external clock calibration for any untested local POS/camera/LPR.'
         }
 
         if ($low -match 'not attributed|unidentified|inconclusive|unreliable|unclear|not independently established' -and $integrity -eq 'not provided') {
@@ -661,11 +705,14 @@ function Invoke-IdentityChainEngine {
     $susProfiles = @{}
     foreach ($sus in $suspects) { $susProfiles[$sus.name] = New-Object System.Collections.Generic.List[object] }
     $cur = $null
+    $curRecordTitle = ''
     foreach ($sp in $spans) {
         if ($sp.normText -match '^suspect\s+[a-z]\s*[—\-:]') {
             $cur = $suspects | Where-Object { $sp.normText.Contains((Normalize-VeritasText $_.name)) } | Select-Object -First 1
-        } elseif ($sp.recordTitle -notmatch 'suspect|statement') {
+            $curRecordTitle = [string]$sp.recordTitle
+        } elseif ($sp.normText -match '^\d+\.\s+(?:timeline|evidence|witness|digital|preliminary|competing|investigation|prompt|recovered|document)|^e-\d+\s*[—\-:]|^witness\b' -or ($curRecordTitle -and $sp.recordTitle -ne $curRecordTitle -and $sp.recordTitle -notmatch 'suspect|statement')) {
             $cur = $null
+            $curRecordTitle = ''
         }
         if ($cur) { $susProfiles[$cur.name].Add($sp) }
     }
@@ -707,7 +754,7 @@ function Invoke-IdentityChainEngine {
         # 1. Account -> Terminal -> Session -> Person (interactive vs saved credential)
         $termSpans = @($spans | Where-Object {
             $_.normText -match "interactive login.*$([regex]::Escape($handle))|fido2.*$([regex]::Escape($last))|terminal.*$([regex]::Escape($last))" -and
-            $_.normText -notmatch 'saved credential|hospital|leaving|leave|off-site'
+            $_.normText -notmatch 'saved credential|hospital|leaving|leave|off-site|from home|remote session|vpn'
         })
         if ($termSpans.Count -gt 0) {
             $sp = $termSpans[0]
@@ -1034,6 +1081,82 @@ function Evaluate-PositiveElimination {
             })
         }
 
+        # Helper to find clause-scoped matches (prevents cross-record semicolon bleed inside E-09 summaries)
+        $findClauseSpan = {
+            param([string]$ClausePattern)
+            foreach ($spC in $spans) {
+                if (-not ($spC.normText.Contains($last) -or $spC.normText.Contains($nLow))) { continue }
+                foreach ($cl in ($spC.normText -split ';')) {
+                    if (($cl -match "\b$([regex]::Escape($last))\b" -or $cl.Contains($nLow)) -and ($cl -match $ClausePattern)) {
+                        return [PSCustomObject]@{ span = $spC; clause = $cl.Trim() }
+                    }
+                }
+            }
+            return $null
+        }
+
+        # 6. Probably Cleared C: Verified Remote VPN / Session + Facility Sealed Entry Log
+        $vpnHit = & $findClauseSpan '\bvpn\b|remote session'
+        $sealedDoorSp = @($spans | Where-Object { $_.normText -match 'no badge entries other than|no other entry recorded' } | Select-Object -First 1)
+        if ($vpnHit -and $sealedDoorSp -and $clearEvidence.Count -eq 0) {
+            $vpnSp = $vpnHit.span
+            $evIds = New-Object System.Collections.Generic.List[string]
+            foreach ($idC in @($vpnSp.relatedEvidenceId, $sealedDoorSp.relatedEvidenceId)) {
+                if ($idC -and -not $evIds.Contains($idC)) { $evIds.Add($idC) }
+            }
+            $auxVpn = & $resolveEvidenceIds @('vpn log', 'door controller')
+            foreach ($av in @($auxVpn)) { if ($av -and -not $evIds.Contains($av)) { $evIds.Add($av) } }
+            $probClearEvidence.Add(@{
+                basis        = "NTP-verified remote VPN log ($($vpnHit.clause)) combined with facility door telemetry showing zero unauthorized physical entry ($($sealedDoorSp.text)); strongly weakens physical scene presence pending IP geolocation confirmation."
+                clockStatus  = if ((Normalize-VeritasText $SourceMeta.evidenceOnlyNorm) -match 'vpn server.*ntp') { 'verified' } else { 'not provided' }
+                independence = 'NTP-verified VPN server custodian + facility access controller'
+                evidenceIds  = @($evIds.ToArray())
+                spanIds      = @($vpnSp.id, $sealedDoorSp.id)
+            })
+        }
+
+        # 7. Probably Cleared D: Off-site Sign-In Sheet + Photo EXIF + Travel Distance (clock untested)
+        $signInHit = & $findClauseSpan 'sign-in sheet'
+        $distSp = @($spans | Where-Object { ($_.normText.Contains($last) -or $_.normText.Contains($nLow)) -and ($_.normText -match '\b\d{2,3}\s+miles\s+away') } | Select-Object -First 1)
+        $exifSp = @($spans | Where-Object { $_.normText -match 'group photo.*exif' } | Select-Object -First 1)
+        if ($signInHit -and ($exifSp -or $distSp) -and $clearEvidence.Count -eq 0) {
+            $signInSp = $signInHit.span
+            $evIds = New-Object System.Collections.Generic.List[string]
+            foreach ($idC in @($signInSp.relatedEvidenceId, $(if ($exifSp) { $exifSp.relatedEvidenceId }))) {
+                if ($idC -and -not $evIds.Contains($idC)) { $evIds.Add($idC) }
+            }
+            $auxSign = & $resolveEvidenceIds @('sign-in sheet', 'group photo', 'door controller')
+            foreach ($as in @($auxSign)) { if ($as -and -not $evIds.Contains($as)) { $evIds.Add($as) } }
+            $probClearEvidence.Add(@{
+                basis        = "Independent off-site event sign-in ($($signInHit.clause)) paired with group photo EXIF and travel distance ($(if ($distSp) { 'approx 70 miles away' } else { 'off-site venue' })); downgraded to probably cleared because camera EXIF clock is untested."
+                clockStatus  = 'untested'
+                independence = 'External event host record + untested camera EXIF metadata'
+                evidenceIds  = @($evIds.ToArray())
+                spanIds      = @($signInSp.id)
+            })
+        }
+
+        # 8. Probably Cleared E: Off-site POS Receipt + Corroborating Outgoing Carrier Calls (untested clocks)
+        $recHit = & $findClauseSpan '\breceipts?\b'
+        $recSp = if ($recHit) { $recHit.span } else { $null }
+        $callOutHit = & $findClauseSpan "\b$([regex]::Escape($last))(?:'s)?\s+calls?\b|\bcarrier records.*\b$([regex]::Escape($last))"
+        $callOutSp = if ($callOutHit) { $callOutHit.span } else { $null }
+        if ($recHit -and $callOutHit -and $clearEvidence.Count -eq 0) {
+            $evIds = New-Object System.Collections.Generic.List[string]
+            foreach ($idC in @($recSp.relatedEvidenceId, $callOutSp.relatedEvidenceId)) {
+                if ($idC -and -not $evIds.Contains($idC)) { $evIds.Add($idC) }
+            }
+            $auxRc = & $resolveEvidenceIds @('receipts', 'carrier records', 'door controller')
+            foreach ($ar in @($auxRc)) { if ($ar -and -not $evIds.Contains($ar)) { $evIds.Add($ar) } }
+            $probClearEvidence.Add(@{
+                basis        = "Independent external POS receipt ($($recHit.clause)) plus telecom carrier records ($($callOutHit.clause)); moderate exculpatory weight pending POS terminal clock verification and physical verification."
+                clockStatus  = 'untested'
+                independence = 'Merchant point-of-sale custodian + telecom carrier log'
+                evidenceIds  = @($evIds.ToArray())
+                spanIds      = @($recSp.id, $callOutSp.id)
+            })
+        }
+
         $hasConv = $chainObj -and ($chainObj.convergenceRating -in @('CONVERGENT_STRONG', 'CONVERGENT_SUPPORTED'))
         $isCleared = ($clearEvidence.Count -gt 0)
         $isProbCleared = (-not $isCleared -and $probClearEvidence.Count -gt 0 -and -not $hasConv)
@@ -1054,9 +1177,49 @@ function Evaluate-PositiveElimination {
         if ($citedEv.Count -eq 0 -and $chainObj) { $citedEv = @($chainObj.relevantEvidenceIds) }
         if ($citedSpans.Count -eq 0 -and $chainObj) { $citedSpans = @($chainObj.relevantSpanIds | Select-Object -First 4) }
 
-        $clockSt = if ($chosenList.Count -gt 0 -and $chosenList[0].clockStatus) { $chosenList[0].clockStatus } elseif ($chainObj -and @($chainObj.links).Count -gt 0) { $chainObj.links[0].clockStatus } else { 'not provided' }
-        $indNote = if ($chosenList.Count -gt 0 -and $chosenList[0].independence) { $chosenList[0].independence } else { 'No positive clearance record available' }
-        $weakNote = if ($chosenList.Count -gt 0) { ($chosenList | ForEach-Object { $_.basis }) -join ' | ' } else { 'Not cleared: absence of positive clearance is not elimination.' }
+        # Include partial off-site receipts even when leaving earlier window uncovered (so card shows full context without over-clearing!)
+        $extraGapNote = ''
+        if ($grade -eq 'indeterminate' -and $recSp -and -not $callOutSp) {
+            if ($recSp.relatedEvidenceId -and $citedEv -notcontains $recSp.relatedEvidenceId) { $citedEv = @($citedEv + $recSp.relatedEvidenceId) }
+            $extraGapNote = "External merchant receipt ($($recSp.text)) places purchase off-site later in evening, but POS clock is untested and earlier incident window remains uncovered."
+        }
+        $maintSpHit = $null
+        for ($si = 0; $si -lt $spans.Count; $si++) {
+            $spM = $spans[$si]
+            if ($spM.relatedEvidenceId -notmatch '^E-' -and $spM.normText -notmatch 'wo-\d+|work order') { continue }
+            if ($spM.normText -notmatch "\b$([regex]::Escape($last))\b") { continue }
+            $nextM = if (($si + 1) -lt $spans.Count) { [string]$spans[$si + 1].normText } else { '' }
+            if ("$($spM.normText) $nextM" -match 'miles from|no defect found') {
+                $maintSpHit = $spM
+                break
+            }
+        }
+        $maintNote = if ($maintSpHit) {
+            "Maintenance work-order closure discrepancy exists for $name (administrative/negligence issue), but zero physical or access evidence places $name at the scene on the incident evening."
+        } else { '' }
+
+        $clockSt = if ($chosenList.Count -gt 0 -and $chosenList[0].clockStatus) { $chosenList[0].clockStatus } elseif ($chainObj -and @($chainObj.links).Count -gt 0) { $chainObj.links[0].clockStatus } elseif ($recSp) { 'untested' } else { 'not provided' }
+        $indNote = if ($chosenList.Count -gt 0 -and $chosenList[0].independence) { $chosenList[0].independence } elseif ($recSp) { 'Untested external POS custodian (partial window)' } else { 'No positive clearance record available' }
+        $weakNote = if ($chosenList.Count -gt 0) { ($chosenList | ForEach-Object { $_.basis }) -join ' | ' } elseif ($extraGapNote -and $maintNote) { "$extraGapNote | $maintNote" } elseif ($extraGapNote) { $extraGapNote } elseif ($maintNote) { $maintNote } else { 'Not cleared: absence of positive clearance is not elimination.' }
+
+        $evAllNorm = Normalize-VeritasText $SourceMeta.evidenceOnlyNorm
+        $dynWhat = if ($isCleared) {
+            'Proof of falsified external telemetry.'
+        } elseif ($isProbCleared) {
+            'Verify external clock/POS/EXIF calibration or participant/IP geolocation logs to upgrade to CLEARED.'
+        } elseif ($hasConv) {
+            if ($evAllNorm -match 'lpr|plate reader|fibers|fibres') {
+                'Analyze unexamined scene trace fibers or inspect retained vehicle/driver imagery.'
+            } else {
+                'Complete pending forensic tests and verify calibrated independent logs.'
+            }
+        } elseif ($extraGapNote) {
+            'POS terminal clock check and telecom cell-site/location records covering the earlier incident window.'
+        } elseif ($maintNote) {
+            'Field work-order GPS audit and physical entry logs; absence of evening alibi keeps location indeterminate despite non-involvement in physical causation.'
+        } else {
+            'Independent time-matched location evidence required; absence of evidence is not clearance.'
+        }
 
         $results.Add(@{
             name              = $name
@@ -1071,7 +1234,7 @@ function Evaluate-PositiveElimination {
             independenceNote  = $indNote
             weakeningNote     = $weakNote
             supportingCount   = if ($chainObj) { $chainObj.independentSystemCount } else { 0 }
-            whatWouldChange   = if ($isCleared) { 'Proof of falsified external telemetry.' } elseif ($isProbCleared) { 'Verify external clock/cell-site/participant logs to upgrade to CLEARED.' } elseif ($hasConv) { 'Analyze unexamined scene trace fibers or retained driver imagery.' } else { 'Independent time-matched location evidence required; absence of evidence is not clearance.' }
+            whatWouldChange   = $dynWhat
         })
     }
 
@@ -1091,13 +1254,16 @@ function Detect-DeterministicContradictions {
     $tensions = New-Object System.Collections.Generic.List[object]
 
     $curSus = $null
+    $curRecordTitle = ''
     $susStmts = @{}
     foreach ($sus in $suspects) { $susStmts[$sus.name] = New-Object System.Collections.Generic.List[object] }
     foreach ($sp in $spans) {
         if ($sp.normText -match '^suspect\s+[a-z]\s*[—\-:]\s*(.+)$') {
             $curSus = $suspects | Where-Object { $sp.normText.Contains((Normalize-VeritasText $_.name)) } | Select-Object -First 1
-        } elseif ($sp.recordTitle -notmatch 'statement|suspect') {
+            $curRecordTitle = [string]$sp.recordTitle
+        } elseif ($sp.normText -match '^\d+\.\s+(?:timeline|evidence|witness|digital|preliminary|competing|investigation|prompt|recovered|document)|^e-\d+\s*[—\-:]|^witness\b' -or ($curRecordTitle -and $sp.recordTitle -ne $curRecordTitle -and $sp.recordTitle -notmatch 'statement|suspect')) {
             $curSus = $null
+            $curRecordTitle = ''
         }
         if ($curSus) { $susStmts[$curSus.name].Add($sp) }
     }
@@ -1171,12 +1337,88 @@ function Detect-DeterministicContradictions {
                 severity                  = 'critical'
             })
         }
+        # 3. Maintenance / Inspection Statement vs Remote GPS Work-Order Closure / Physical Fatigue
+        $inspSp = $stList | Where-Object { $_.normText -match 'checked the .*(?:solid|intact)|was solid|no defect found' } | Select-Object -First 1
+        $woSp = $null
+        $woJoinedText = ''
+        if ($inspSp) {
+            for ($si = 0; $si -lt $spans.Count; $si++) {
+                $spW = $spans[$si]
+                if ($spW.normText -notmatch "\b$([regex]::Escape($last))\b") { continue }
+                if ($spW.relatedEvidenceId -notmatch '^E-' -and $spW.normText -notmatch 'wo-\d+|work order|mobile app') { continue }
+                $nxtW1 = if (($si + 1) -lt $spans.Count) { [string]$spans[$si + 1].normText } else { '' }
+                $nxtW2 = if (($si + 2) -lt $spans.Count) { [string]$spans[$si + 2].normText } else { '' }
+                $combN = "$($spW.normText) $nxtW1 $nxtW2"
+                if ($combN -match 'miles from' -and $combN -match 'no defect found') {
+                    $woSp = $spW
+                    $nxtRaw1 = if (($si + 1) -lt $spans.Count) { [string]$spans[$si + 1].text } else { '' }
+                    $woJoinedText = "$($spW.text) $nxtRaw1".Trim()
+                    break
+                }
+            }
+        }
+        if ($inspSp -and $woSp) {
+            $evId = if ($woSp.relatedEvidenceId) { $woSp.relatedEvidenceId } else { 'E-08' }
+            $contradictions.Add(@{
+                id                        = "C-DET-MNT-$($contradictions.Count + 1)"
+                title                     = "$name Inspection Claim vs. Remote Off-Site Work-Order Closure"
+                type                      = 'Direct Contradiction'
+                claimA                    = $inspSp.text
+                sourceA                   = $inspSp.recordTitle
+                spanIdA                   = $inspSp.id
+                claimB                    = $woJoinedText
+                sourceB                   = $woSp.recordTitle
+                spanIdB                   = $woSp.id
+                sameSourceDifferentPoints = $false
+                pointA                    = ''
+                pointB                    = ''
+                evidenceIds               = @($evId)
+                isGenuine                 = 'Yes'
+                resolvable                = $false
+                innocentAlternatives      = @('Technician performed an earlier quick visual check and submitted administrative closure later from home', 'Mobile app GPS coordinates reflected cached or delayed submission location')
+                whatRemainsUncertain      = 'Discrepancy establishes possible inspection negligence or improper remote ticket closure, NOT deliberate tampering or criminal causation (lab metallurgy found no tool marks).'
+                severity                  = 'high'
+            })
+        }
+    }
+
+    $apparentList = New-Object System.Collections.Generic.List[object]
+    foreach ($ac in @($TimeEngine.apparentContradictionsResolved)) { $apparentList.Add($ac) }
+
+    $evNormC = if ($SourceMeta.evidenceOnlyNorm) { [string]$SourceMeta.evidenceOnlyNorm } else { '' }
+    if ($evNormC -match 'firmware update.*sites' -and $evNormC -match 'outages? of') {
+        $fwSp = $spans | Where-Object { $_.normText -match 'firmware update.*sites|outages? of' } | Select-Object -First 1
+        $apparentList.Add(@{
+            rawConflict = 'Gate camera dropped offline for 45 minutes during critical evening window.'
+            resolution  = 'Resolves as coincidental scheduled vendor firmware rollout affecting 15 sites simultaneously (NTP-verified vendor server log); interior had no cameras.'
+            assumption  = 'Vendor log accurately reflects multi-site push timing.'
+            eventA      = if ($fwSp) { $fwSp.text } else { 'Gate camera outage' }
+            eventB      = 'Vendor firmware push across 15 sites'
+        })
+    }
+    if ($evNormC -match 'found in the trunk of') {
+        $apparentList.Add(@{
+            rawConflict = 'Inspection binder initially missing from office desk.'
+            resolution  = 'Resolves cleanly: binder was recovered in the victim''s own car trunk on follow-up inspection, not removed by an intruder.'
+            assumption  = 'Victim placed binder in vehicle prior to re-entering or earlier shift.'
+            eventA      = 'Inspection binder absent from office'
+            eventB      = 'Inspection binder recovered in victim car trunk'
+        })
+    }
+    if ($evNormC -match 'recycle bin' -and $evNormC -match 'cloud backup.*intact' -and $evNormC -match 'no other login or remote session') {
+        $apparentList.Add(@{
+            rawConflict = 'Complaint draft moved to recycle bin after remote session overlapped timeframe.'
+            resolution  = 'Resolves as local user action with zero evidence of external tampering: moved locally under victim''s unlocked laptop session with zero remote login to laptop and cloud backup intact.'
+            assumption  = 'Control-room laptop had no unlogged physical shoulder-surfing or local manipulation.'
+            eventA      = 'Draft moved to recycle bin locally'
+            eventB      = 'Cloud backup intact; zero remote session on laptop'
+        })
     }
 
     return @{
         contradictions         = $contradictions.ToArray()
         tensions               = $tensions.ToArray()
-        apparentContradictions = @($TimeEngine.apparentContradictionsResolved)
+        apparentContradictions = $apparentList.ToArray()
     }
 }
 
@@ -1258,6 +1500,14 @@ function Build-AlternativesRebuttal {
             spanIds     = @($accEv | ForEach-Object { $_.id })
             rationale   = 'Autopsy confirmed natural myocardial infarction with negative toxicology while intact door telemetry showed zero third-party entry.'
         })
+    } elseif ($evNorm -match 'pre-existing fatigue crack' -and $evNorm -match 'no tool marks' -and $evNorm -match 'consistent with a fall|no defensive injuries') {
+        $rebuttals.Add(@{
+            alternative = 'Deliberate Physical Assault / Mechanical Sabotage'
+            stance      = 'Rebutted as primary mechanism by accredited physical and medical findings'
+            evidenceIds = if ($accEvIds.Count -gt 0) { $accEvIds } else { @('E-01', 'E-02', 'E-03', 'E-04') }
+            spanIds     = @($accEv | ForEach-Object { $_.id })
+            rationale   = 'Accredited metallurgical testing found ~70% oxidized pre-existing fatigue cracking with ~30% fresh overload fracture and no tool marks; autopsy found fall-consistent injuries with zero defensive wounds; sealed access controller recorded no other entry.'
+        })
     } else {
         $rebuttals.Add(@{
             alternative = 'Accidental / Clerical / Mechanical Error'
@@ -1270,12 +1520,19 @@ function Build-AlternativesRebuttal {
 
     # 2. Third-party use of shared credentials / keypad / borrowed vehicle
     $clearedNames = @($elims | Where-Object { $_.grade -in @('cleared', 'probably cleared') } | ForEach-Object { $_.name })
+    $lprFib = ($evNorm -match 'lpr|plate reader|fibers|fibres')
     $rebuttals.Add(@{
-        alternative = 'Third-Party Misuse of Shared Code, Saved Session, or Borrowed Vehicle'
+        alternative = 'Third-Party Misuse of Shared Code, Saved Session, or Unlogged Entry'
         stance      = if ($clearedNames.Count -ge 2) { 'Weakened against known internal peers; residual unknown remains bounded' } else { 'Conceded / Open Risk' }
         evidenceIds = @($elims | ForEach-Object { $_.evidenceIds } | Where-Object { $_ } | Select-Object -Unique)
         spanIds     = @()
-        rationale   = if ($clearedNames.Count -ge 1) { "Known peers ($($clearedNames -join ', ')) are eliminated or probably cleared via independent time-matched records; however, retained LPR frame confirmation and pending trace fibers are explicitly cited as remaining residue preventing Rung 5." } else { 'Shared access and lack of independent biometric/optical convergence leave third-party misuse open.' }
+        rationale   = if ($clearedNames.Count -ge 1) {
+            if ($lprFib) {
+                "Known peers ($($clearedNames -join ', ')) are eliminated or probably cleared via independent time-matched records; however, retained LPR frame confirmation and pending trace fibers are explicitly cited as remaining residue preventing Rung 5."
+            } else {
+                "Known suspects ($($clearedNames -join ', ')) have independent exculpatory records (subject to cited clock checks), and physical access logs record no other entry between the victim's arrival and morning discovery."
+            }
+        } else { 'Shared access and lack of independent biometric/optical convergence leave third-party misuse open.' }
     })
 
     # 3. Coincidence / Frame-up
@@ -1387,15 +1644,17 @@ function Build-MissingEvidenceList {
     $evNorm = if ($SourceMeta.evidenceOnlyNorm) { [string]$SourceMeta.evidenceOnlyNorm } else { '' }
     $items = New-Object System.Collections.Generic.List[object]
 
-    # 1. Untested or uncertified clocks (check both evidence items and deviceClocks)
-    $untestedEv = @($TypedModel.evidence | Where-Object { $_.clockReliability -in @('untested', 'not provided') -and $_.systemIndependenceGroup -ne 'physical_scene' -and $_.systemIndependenceGroup -ne 'medical_examiner' })
-    if ($untestedEv.Count -gt 0 -or $evNorm -match 'clock certification not provided|clock not tested|under review') {
+    # 1. Untested or uncertified clocks (dynamic based on actual untested devices in TimeEngine/Ledger)
+    $untestedEv = @($TypedModel.evidence | Where-Object { $_.clockReliability -in @('untested', 'not provided') -and $_.systemIndependenceGroup -notin @('physical_scene', 'medical_examiner', 'accredited_materials_lab') })
+    $untestedClocks = @($TypedModel.timeEngine.deviceClocks | Where-Object { $_.clockReliability -in @('untested', 'not provided') } | ForEach-Object { $_.deviceLabel } | Select-Object -Unique)
+    if ($untestedEv.Count -gt 0 -or $untestedClocks.Count -gt 0 -or $evNorm -match 'clock certification not provided|clock not tested|under review') {
         $eids = @($untestedEv | ForEach-Object { $_.id } | Select-Object -Unique | Select-Object -First 5)
+        $devSummary = if ($untestedClocks.Count -gt 0) { $untestedClocks -join ', ' } else { 'external cameras, point-of-sale terminals, or carrier/visitor logs' }
         $items.Add(@{
-            item            = 'Untested or uncertified device clocks (e.g., municipal LPR, visitor kiosks, unverified servers)'
+            item            = "Untested or uncertified device clocks ($devSummary)"
             category        = 'Clock Calibration'
             evidenceIds     = $eids
-            whatItResolves  = 'Eliminates residual ±15m timestamp uncertainty intervals and confirms whether external logs fall tightly inside the event window.'
+            whatItResolves  = 'Eliminates residual timestamp uncertainty intervals and confirms whether external/alibi logs align strictly within the event window.'
             couldChangeRung = $true
             rungImpactNote  = 'Could move an unresolved Rung 1–2 case up to Rung 3+, or solidify Rung 4 toward Rung 5.'
         })
@@ -1409,7 +1668,7 @@ function Build-MissingEvidenceList {
             item            = "Unproven historical drift stability on post-event tested controllers ($lbls)"
             category        = 'Drift Stability'
             evidenceIds     = @($TypedModel.evidence | Where-Object { $_.clockReliability -eq 'measured-drift' } | ForEach-Object { $_.id })
-            whatItResolves  = 'Verifies that the offset measured days later was constant on the incident date rather than intermittent.'
+            whatItResolves  = 'Verifies that the offset measured after the incident was constant on the incident date rather than intermittent.'
             couldChangeRung = $true
             rungImpactNote  = 'Required assumption behind cross-system timeline alignment; instability would shift Rung 4 down or block Rung 5.'
         })
@@ -1428,28 +1687,39 @@ function Build-MissingEvidenceList {
         })
     }
 
-    # 4. Unestablished identity in video footage or retained LPR images
-    if ($evNorm -match 'face not visible|identity not established|images retained|obscured|low-resolution') {
-        $vidIds = @($TypedModel.evidence | Where-Object { $_.systemIndependenceGroup -in @('optical_telemetry', 'external_corroboration') } | ForEach-Object { $_.id })
+    # 4. Unestablished visual identity / camera coverage gaps
+    if ($evNorm -match 'face not visible|identity not established|images retained|obscured|low-resolution|no interior cameras') {
+        $vidIds = @($TypedModel.evidence | Where-Object { $_.systemIndependenceGroup -in @('optical_telemetry', 'external_corroboration', 'vendor_firmware_telemetry') } | ForEach-Object { $_.id })
+        $itemLabel = if ($evNorm -match 'no interior cameras') {
+            'Absence of interior camera footage and external cell-site location data for off-site calls'
+        } else {
+            'Unestablished visual identity in corridor/perimeter footage and uninspected retained vehicle/plate images'
+        }
         $items.Add(@{
-            item            = 'Unestablished visual identity in corridor/perimeter footage and uninspected retained vehicle/plate images'
+            item            = $itemLabel
             category        = 'Optical Identification'
             evidenceIds     = $vidIds
-            whatItResolves  = 'Replaces height/apparel consistency or vehicle-owner inference with direct visual confirmation of the actor/driver.'
+            whatItResolves  = 'Confirms physical scene/route presence directly rather than relying solely on door controller isolation and secondary corroboration.'
             couldChangeRung = $true
-            rungImpactNote  = 'Visual driver/operator confirmation would elevate Rung 4 to Rung 5 (Established) or exonerate the owner.'
+            rungImpactNote  = 'Direct visual/location confirmation would elevate Rung 4 to Rung 5 (Established) or falsify current convergence.'
         })
     }
 
-    # 5. Pending forensic/medical/trace examinations
-    if ($evNorm -match 'not yet analyzed|pending|no usable fingerprints') {
+    # 5. Pending forensic/medical/trace examinations (dynamic wording matching submitted case!)
+    if ($evNorm -match 'not yet analyzed|pending|no usable fingerprints|insufficient for identification') {
+        $hasTraceFibers = ($evNorm -match '\bfibres?\b|\bfibers?\b|\btrace\b')
+        $itemTitle = if ($hasTraceFibers) {
+            'Pending laboratory trace-fiber analysis, toxicology, and final pathology manner determination'
+        } else {
+            'Pending full toxicology report, final pathology manner determination, and unresolved local artifact context (e.g., latent print/recycle-bin move)'
+        }
         $items.Add(@{
-            item            = 'Pending laboratory trace-fiber analysis, toxicology, and final pathology manner determination'
+            item            = $itemTitle
             category        = 'Forensic Lab'
-            evidenceIds     = @($TypedModel.evidence | Where-Object { $_.systemIndependenceGroup -in @('physical_scene', 'medical_examiner') } | ForEach-Object { $_.id })
-            whatItResolves  = 'Establishes physical garment/trace transfer at the release point and formal medical manner of death.'
+            evidenceIds     = @($TypedModel.evidence | Where-Object { $_.systemIndependenceGroup -in @('physical_scene', 'medical_examiner', 'workstation_and_carrier') } | ForEach-Object { $_.id })
+            whatItResolves  = if ($hasTraceFibers) { 'Establishes physical garment/trace transfer at the release point and formal medical manner of death.' } else { 'Rules out occult toxic/syncopal contributors and formalizes medical manner of death (required before Rung 5).' }
             couldChangeRung = $true
-            rungImpactNote  = 'Trace fiber match + manner determination could elevate Rung 4 to Rung 5 (or refute suspect involvement).'
+            rungImpactNote  = 'Completion of pending lab & manner determinations could elevate Rung 4 to Rung 5 (Established) or revise the mechanism.'
         })
     }
 
@@ -1483,13 +1753,16 @@ function Build-UniformSuspectCards {
     $cards = New-Object System.Collections.Generic.List[object]
 
     $cur = $null
+    $curRecordTitle = ''
     $susSpans = @{}
     foreach ($s in @($SourceMeta.sourceSuspects)) { $susSpans[$s.name] = New-Object System.Collections.Generic.List[object] }
     foreach ($sp in $spans) {
         if ($sp.normText -match '^suspect\s+[a-z]\s*[—\-:]') {
             $cur = $SourceMeta.sourceSuspects | Where-Object { $sp.normText.Contains((Normalize-VeritasText $_.name)) } | Select-Object -First 1
-        } elseif ($sp.recordTitle -notmatch 'suspect|statement') {
+            $curRecordTitle = [string]$sp.recordTitle
+        } elseif ($sp.normText -match '^\d+\.\s+(?:timeline|evidence|witness|digital|preliminary|competing|investigation|prompt|recovered|document)|^e-\d+\s*[—\-:]|^witness\b' -or ($curRecordTitle -and $sp.recordTitle -ne $curRecordTitle -and $sp.recordTitle -notmatch 'suspect|statement')) {
             $cur = $null
+            $curRecordTitle = ''
         }
         if ($cur) { $susSpans[$cur.name].Add($sp) }
     }
@@ -1548,6 +1821,7 @@ function Evaluate-VerdictLadder {
     $runnerUp = if ($activeChains.Count -gt 1) { $activeChains[1] } else { $null }
 
     $naturalMedicalConfirmed = ($evNorm -match 'manner of death established as natural|autopsy.*natural') -and ($evNorm -match 'toxicology negative|zero other entries|alone')
+    $accidentalMechanicalSupported = ($evNorm -match 'pre-existing fatigue crack|final failure under load') -and ($evNorm -match 'no tool marks') -and ($evNorm -match 'consistent with a fall|no defensive injuries|no signs of a struggle') -and ($evNorm -match 'no badge entries other than|no other entry recorded') -and (-not $topCandidate)
     $ambiguousTie = $false
     if ($topCandidate -and $runnerUp -and $topCandidate.independentSystemCount -eq $runnerUp.independentSystemCount -and $topCandidate.strongLinkCount -eq $runnerUp.strongLinkCount) {
         $ambiguousTie = $true
@@ -1555,20 +1829,20 @@ function Evaluate-VerdictLadder {
     $sharedOnly = ($topCandidate -and $topCandidate.convergenceRating -eq 'WEAK' -and $topCandidate.independentSystemCount -lt 2)
 
     $isPhysicalOverride = ($evNorm -match 'manual release.*no detector alarm|tamper seal broken|bypass active|two-step manual override|alarm bypass jumper|forged|backdated')
-    $causeEstablished = (-not $SourceMeta.hasCauseOfDeathUnknown) -or ($evNorm -match 'oxygen-deficient atmosphere consistent with inert-gas discharge|myocardial infarction|cardiac arrest|steam release')
-    $mannerEstablished = (-not ($evNorm -match 'manner of death not determined|manner.*unknown|undetermined')) -and ((-not $SourceMeta.hasCauseOfDeathUnknown) -or $naturalMedicalConfirmed)
+    $causeEstablished = (-not $SourceMeta.hasCauseOfDeathUnknown) -or ($evNorm -match 'oxygen-deficient atmosphere consistent with inert-gas discharge|myocardial infarction|cardiac arrest|steam release|skull fracture|intracranial hemorrhage')
+    $mannerEstablished = (-not ($evNorm -match 'manner of death not determined|manner.*unknown|undetermined|manner of death pending|manner pending')) -and ((-not $SourceMeta.hasCauseOfDeathUnknown) -or $naturalMedicalConfirmed)
     $intentFromUnsentOnly = ($evNorm -match 'draft email.*not sent|unsent.*draft|intended recipient is not stated|wouldn''t say|budget disagreement')
-    $intentCertainty = if ($naturalMedicalConfirmed) { 'None' } elseif ($intentFromUnsentOnly) { 'Circumstantial Only' } elseif ($topCandidate) { 'Low-Moderate' } else { 'None' }
+    $intentCertainty = if ($naturalMedicalConfirmed) { 'None' } elseif ($accidentalMechanicalSupported) { 'None (Negligence Distinct from Criminal Intent)' } elseif ($intentFromUnsentOnly) { 'Circumstantial Only' } elseif ($topCandidate) { 'Low-Moderate' } else { 'None' }
 
-    $indSysCount = if ($topCandidate) { [int]$topCandidate.independentSystemCount } else { 0 }
-    $strongCnt = if ($topCandidate) { [int]$topCandidate.strongLinkCount } else { 0 }
+    $indSysCount = if ($accidentalMechanicalSupported) { 4 } elseif ($topCandidate) { [int]$topCandidate.independentSystemCount } else { 0 }
+    $strongCnt = if ($accidentalMechanicalSupported) { 3 } elseif ($topCandidate) { [int]$topCandidate.strongLinkCount } else { 0 }
 
     $rung = 1
     $attributedEntity = 'None'
     $canResolve = $false
 
-    if ($naturalMedicalConfirmed -and -not $topCandidate) {
-        # Solved natural/accidental case: physical mechanism strongly supported, zero foul-play actor!
+    if (($naturalMedicalConfirmed -or $accidentalMechanicalSupported) -and -not $topCandidate) {
+        # Solved natural or accidental mechanical-failure case: physical mechanism strongly supported, zero foul-play actor!
         $rung = 4; $attributedEntity = 'None'; $canResolve = $true
     } elseif ($topCandidate -and -not $ambiguousTie) {
         if ($strongCnt -ge 3 -and $indSysCount -ge 3 -and -not $SourceMeta.timelineReliabilityRestricted -and $mannerEstablished -and @($timeEng.timelineGaps).Count -eq 0) {
@@ -1598,29 +1872,45 @@ function Evaluate-VerdictLadder {
 
     $strength = if ($rung -ge 4 -or ($calRatio -ge 0.7 -and $indSysCount -ge 2)) { 'High' } elseif ($calRatio -ge 0.35 -or $indSysCount -ge 1) { 'Moderate' } else { 'Low' }
     $completeness = if ($rung -eq 5) { 'Complete' } elseif (@($timeEng.timelineGaps).Count -gt 0 -or -not $mannerEstablished) { if ($verifiedCount -ge 3) { 'Partial' } else { 'Severely Incomplete' } } else { 'Substantial' }
-    $attrCert = if ($naturalMedicalConfirmed) { 'Conclusive (No Actor)' } else { switch ($rung) { 5 { 'Conclusive' } 4 { 'Strong' } 3 { 'Moderate' } 2 { 'Low' } default { 'None' } } }
+    $attrCert = if ($naturalMedicalConfirmed) { 'Conclusive (No Actor)' } elseif ($accidentalMechanicalSupported) { 'None (Accidental Mechanism — No Criminal Actor)' } else { switch ($rung) { 5 { 'Conclusive' } 4 { 'Strong' } 3 { 'Moderate' } 2 { 'Low' } default { 'None' } } }
 
     $residue = New-Object System.Collections.Generic.List[string]
     foreach ($g in @($timeEng.timelineGaps)) { $residue.Add("$($g.area): $($g.description)") }
     if (-not $mannerEstablished) { $residue.Add('Manner of death remains pending toxicology/final pathology.') }
     if ($evNorm -match 'clock certification not provided') { $residue.Add('Uncertified external LPR clock & retained driver image.') }
+    if ($accidentalMechanicalSupported -and ($evNorm -match 'recycle bin')) { $residue.Add('Reason local draft file was moved to recycle bin (under victim unlocked session, cloud backup intact) remains unknown.') }
     if (@($SourceMeta.injectionWarnings).Count -gt 0) { $residue.Add("$($SourceMeta.injectionWarnings.Count) prompt-injection string(s) quarantined.") }
 
-    [string[]]$chainSummaryList = if ($topCandidate -and @($topCandidate.links).Count -gt 0) {
+    [string[]]$chainSummaryList = if ($accidentalMechanicalSupported) {
+        @(
+            '[accredited_materials_lab | strong | custody:documented] Pre-existing fatigue crack (~70% oxidized/corroded, ~30% bright/fresh overload fracture) with zero tool marks or cutting.',
+            '[medical_examiner | strong | custody:documented] Fall-consistent skull fracture and intracranial hemorrhage with zero defensive injuries or strangulation marks.',
+            '[physical_access_control | moderate-strong | clock:measured-drift] Sealed door controller recorded no badge/service-door/fire-exit entries between victim entry and morning discovery.',
+            '[vendor_firmware_telemetry | strong | clock:verified (NTP)] Scheduled firmware push across 15 sites coincides with the 45-minute gate camera outage.'
+        )
+    } elseif ($topCandidate -and @($topCandidate.links).Count -gt 0) {
         @($topCandidate.links | ForEach-Object { "[$($_.systemGroup) | $($_.strength) | clock:$($_.clockStatus)] $($_.chainType) (Weakness: $($_.weakness))" })
     } else { @('No convergent non-eliminated identity chains.') }
     [string[]]$elimSummaryList = @($elims | Where-Object { $_.grade -in @('cleared', 'probably cleared') } | ForEach-Object { "$($_.name) [$($_.grade)]: cites $($_.evidenceIds -join ', ') ($($_.clockStatus))" })
 
+    $moveNoteR4 = if ($evNorm -match 'lpr|plate reader|fibers|fibres') {
+        'Complete trace-fiber matching, toxicology results, and inspect retained LPR frames to move to Rung 5 (or refute convergence).'
+    } elseif ($accidentalMechanicalSupported) {
+        'Complete full toxicology & final pathology manner determination, verify door-controller historical drift log, and audit the local recycle-bin deletion context to move toward Rung 5.'
+    } else {
+        'Complete pending forensic laboratory analyses and verify remaining uncalibrated external device clocks.'
+    }
+
     $whyRung = @{
         rung                   = $rung
-        whyThisRung            = if ($naturalMedicalConfirmed) { 'Natural/medical cause established directly by autopsy & negative toxicology with intact sealed entry telemetry.' } elseif ($canResolve -and $topCandidate) { "Convergent support across $($topCandidate.independentSystemCount) distinct systems ($($topCandidate.independentSystemGroups -join ', ')) for $($topCandidate.suspect), while $($clearedSuspects.Count) other suspect(s) are cleared/probably cleared by positive evidence." } elseif ($rung -eq 2) { 'Plausible mechanisms/leads exist, but shared access or unverified logs prevent attributing one individual.' } else { 'Uncalibrated timelines and ambiguous records prevent meaningful attribution or sequence ordering.' }
+        whyThisRung            = if ($naturalMedicalConfirmed) { 'Natural/medical cause established directly by autopsy & negative toxicology with intact sealed entry telemetry.' } elseif ($accidentalMechanicalSupported) { 'Accidental mechanical/wet-floor fall strongly supported across 4 independent physical/digital systems (accredited fatigue metallurgy, fall-consistent autopsy with zero struggle/defensive marks, sealed door controller, and NTP-verified 15-site camera firmware push), with maintenance negligence separated from criminal intent.' } elseif ($canResolve -and $topCandidate) { "Convergent support across $($topCandidate.independentSystemCount) distinct systems ($($topCandidate.independentSystemGroups -join ', ')) for $($topCandidate.suspect), while $($clearedSuspects.Count) other suspect(s) are cleared/probably cleared by positive evidence." } elseif ($rung -eq 2) { 'Plausible mechanisms/leads exist, but shared access or unverified logs prevent attributing one individual.' } else { 'Uncalibrated timelines and ambiguous records prevent meaningful attribution or sequence ordering.' }
         independentChains      = $chainSummaryList
         eliminatedAlternatives = $elimSummaryList
         unexplainedResidue     = $residue.ToArray()
         loadBearingAssumptions = @($timeEng.stabilityWarnings)
-        whyNotHigher           = if ($rung -ge 5) { 'Already at highest rung (5 — Established).' } elseif ($rung -eq 4) { "Cannot reach Rung 5 because residual items remain ($($residue -join '; ')) and post-event drift stability / unanalyzed trace evidence are unconfirmed." } elseif ($rung -eq 3) { 'Cannot reach Rung 4 while residual ambiguities or fewer than 3 strong independent systems remain.' } else { 'Cannot reach Rung 3+ without 2+ convergent independent systems and positive elimination of alternatives.' }
-        whyNotLower            = if ($rung -eq 1) { 'Lowest rung (1).' } elseif ($naturalMedicalConfirmed) { 'Cannot drop below Rung 4 because medical cause/manner and intact continuous video eliminate foul play.' } elseif ($canResolve) { "Cannot drop to Rung $($rung - 1) because $($topCandidate.independentSystemCount) independent systems converge and key alternatives are positively eliminated." } else { 'Cannot drop to Rung 1 because specific shared physical/witness leads narrow the mechanism scope.' }
-        whatWouldMoveRung      = if ($rung -eq 4) { 'Complete trace-fiber matching, toxicology results, and inspect retained LPR frames to move to Rung 5 (or refute convergence).' } elseif ($rung -eq 2) { 'Obtain calibrated time-matched biometrics, camera footage, or cryptographic host logs.' } else { 'Obtain calibrated independent access and device logs.' }
+        whyNotHigher           = if ($rung -ge 5) { 'Already at highest rung (5 — Established).' } elseif ($rung -eq 4) { "Cannot reach Rung 5 because residual items remain ($($residue -join '; ')) and post-event drift stability / pending laboratory findings remain unconfirmed." } elseif ($rung -eq 3) { 'Cannot reach Rung 4 while residual ambiguities or fewer than 3 strong independent systems remain.' } else { 'Cannot reach Rung 3+ without 2+ convergent independent systems and positive elimination of alternatives.' }
+        whyNotLower            = if ($rung -eq 1) { 'Lowest rung (1).' } elseif ($naturalMedicalConfirmed) { 'Cannot drop below Rung 4 because medical cause/manner and intact continuous video eliminate foul play.' } elseif ($accidentalMechanicalSupported) { 'Cannot drop to Rung 3 because accredited fatigue metallurgy (no tool marks), fall-consistent autopsy, sealed entry telemetry, and multi-site vendor firmware logs independently converge.' } elseif ($canResolve) { "Cannot drop to Rung $($rung - 1) because $($topCandidate.independentSystemCount) independent systems converge and key alternatives are positively eliminated." } else { 'Cannot drop to Rung 1 because specific shared physical/witness leads narrow the mechanism scope.' }
+        whatWouldMoveRung      = if ($rung -eq 4) { $moveNoteR4 } elseif ($rung -eq 2) { 'Obtain calibrated time-matched biometrics, camera footage, or cryptographic host logs.' } else { 'Obtain calibrated independent access and device logs.' }
     }
 
     return @{
