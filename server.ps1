@@ -33,6 +33,8 @@ $Config = @{
     VERITAS_MODEL_AUDIT         = $env:VERITAS_MODEL_AUDIT
     VERITAS_MODEL_VERDICT       = $env:VERITAS_MODEL_VERDICT
     VERITAS_MODEL_REAUDIT       = $env:VERITAS_MODEL_REAUDIT
+    VERITAS_THINKING_LEVEL      = $env:VERITAS_THINKING_LEVEL
+    VERITAS_MAX_OUTPUT_TOKENS   = $env:VERITAS_MAX_OUTPUT_TOKENS
 }
 
 if (Test-Path $EnvPath) {
@@ -50,22 +52,25 @@ if (Test-Path $EnvPath) {
 
 $ApiKey = $Config['GEMINI_API_KEY']
 $ProjectId = if ($Config['GCP_PROJECT_ID']) { $Config['GCP_PROJECT_ID'] } else { 'local-project' }
+$DefaultThinkingLevel = if ($Config['VERITAS_THINKING_LEVEL']) { $Config['VERITAS_THINKING_LEVEL'].Trim().ToUpperInvariant() } else { 'HIGH' }
+$DefaultMaxOutputTokens = if ($Config['VERITAS_MAX_OUTPUT_TOKENS'] -match '^\d+$') { [int]$Config['VERITAS_MAX_OUTPUT_TOKENS'] } else { 32768 }
+$script:ModelCooldownUntil = @{}
 
 $ExtractorModelCandidates = New-Object System.Collections.Generic.List[string]
 if ($Config['GEMINI_MODEL']) { $ExtractorModelCandidates.Add($Config['GEMINI_MODEL']) }
-foreach ($m in @('gemini-3.5-flash-lite', 'gemini-flash-lite-latest', 'gemini-2.5-flash-lite', 'gemini-flash-latest', 'gemini-3-flash-preview')) {
+foreach ($m in @('gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-4-hydrogen', 'gemini-3-flash-preview', 'gemini-flash-latest', 'gemini-3.5-flash-lite')) {
     if (-not $ExtractorModelCandidates.Contains($m)) { $ExtractorModelCandidates.Add($m) }
 }
 
 $AnalystModelCandidates = New-Object System.Collections.Generic.List[string]
 if ($Config['GEMINI_ANALYST_MODEL']) { $AnalystModelCandidates.Add($Config['GEMINI_ANALYST_MODEL']) }
-foreach ($m in @('gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-flash-latest', 'gemini-flash-lite-latest', 'gemini-pro-latest')) {
+foreach ($m in @('gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-4-hydrogen', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview', 'gemini-flash-latest', 'gemini-3.5-flash-lite')) {
     if (-not $AnalystModelCandidates.Contains($m)) { $AnalystModelCandidates.Add($m) }
 }
 
 $StrongModelCandidates = New-Object System.Collections.Generic.List[string]
 if ($Config['GEMINI_ADVERSARIAL_MODEL']) { $StrongModelCandidates.Add($Config['GEMINI_ADVERSARIAL_MODEL']) }
-foreach ($m in @('gemini-3-flash-preview', 'gemini-flash-latest', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-pro-latest', 'gemini-flash-lite-latest')) {
+foreach ($m in @('gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.7-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-4-neon', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview', 'gemini-flash-latest', 'gemini-3.5-flash-lite')) {
     if (-not $StrongModelCandidates.Contains($m)) { $StrongModelCandidates.Add($m) }
 }
 
@@ -158,12 +163,17 @@ function Invoke-Gemini {
         [double]$Temperature = 0.1,
         [string]$PreferredModel = '',
         [string[]]$CandidateChain = $null,
-        [string]$AvoidModel = ''
+        [string]$AvoidModel = '',
+        [string]$ThinkingLevel = '',
+        [int]$MaxOutputTokens = 0
     )
 
     if (-not $ApiKey) {
         throw 'GEMINI_API_KEY is missing. Please add it to .env in the Veritas folder.'
     }
+
+    $effThinking = if ($ThinkingLevel) { $ThinkingLevel.Trim().ToUpperInvariant() } else { $DefaultThinkingLevel }
+    $effMaxOut = if ($MaxOutputTokens -gt 0) { $MaxOutputTokens } else { $DefaultMaxOutputTokens }
 
     $baseChain = if ($CandidateChain -and $CandidateChain.Count -gt 0) { $CandidateChain } else { $ExtractorModelCandidates.ToArray() }
     $modelsToTry = New-Object System.Collections.Generic.List[string]
@@ -175,14 +185,35 @@ function Invoke-Gemini {
         $modelsToTry.Add($AvoidModel)
     }
 
+    # De-prioritize models currently in transient 429/503 cooldown while keeping them as last-resort fallbacks
+    $nowUtc = [DateTime]::UtcNow
+    $freshModels = New-Object System.Collections.Generic.List[string]
+    $cooledModels = New-Object System.Collections.Generic.List[string]
+    foreach ($m in $modelsToTry) {
+        if ($script:ModelCooldownUntil.ContainsKey($m) -and $nowUtc -lt $script:ModelCooldownUntil[$m]) {
+            $cooledModels.Add($m)
+        } else {
+            $freshModels.Add($m)
+        }
+    }
+    $orderedModels = New-Object System.Collections.Generic.List[string]
+    foreach ($m in $freshModels) { $orderedModels.Add($m) }
+    foreach ($m in $cooledModels) { $orderedModels.Add($m) }
+
     $lastError = 'No Gemini model responded.'
-    foreach ($model in $modelsToTry) {
+    for ($mi = 0; $mi -lt $orderedModels.Count; $mi++) {
+        $model = $orderedModels[$mi]
+        $isLastModel = ($mi -eq ($orderedModels.Count - 1))
         $uri = "https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent"
         $maxAttempts = if ($JsonMode) { 3 } else { 2 }
         $promptNow = $UserPrompt
+        $skipThinking = $false
         for ($jTry = 1; $jTry -le $maxAttempts; $jTry++) {
-            $genConfig = @{ temperature = $Temperature; maxOutputTokens = 8192 }
+            $genConfig = @{ temperature = $Temperature; maxOutputTokens = $effMaxOut }
             if ($JsonMode) { $genConfig['responseMimeType'] = 'application/json' }
+            if (-not $skipThinking -and $effThinking -and $effThinking -ne 'OFF') {
+                $genConfig['thinkingConfig'] = @{ thinkingLevel = $effThinking }
+            }
             $payloadObj = @{
                 systemInstruction = @{ parts = @( @{ text = $SystemPrompt } ) }
                 contents          = @( @{ role = 'user'; parts = @( @{ text = $promptNow } ) } )
@@ -196,8 +227,8 @@ function Invoke-Gemini {
                 $req.ContentType = 'application/json; charset=utf-8'
                 $req.Headers['x-goog-api-key'] = $ApiKey
                 $req.KeepAlive = $false
-                $req.Timeout = 55000
-                $req.ReadWriteTimeout = 55000
+                $req.Timeout = 150000
+                $req.ReadWriteTimeout = 150000
                 $req.ContentLength = $bodyBytes.Length
 
                 $reqStream = $req.GetRequestStream()
@@ -215,7 +246,12 @@ function Invoke-Gemini {
                 $outText = ''
                 if ($parsedResp.candidates -and $parsedResp.candidates.Count -gt 0) {
                     foreach ($p in $parsedResp.candidates[0].content.parts) {
-                        if ($p.text) { $outText += $p.text }
+                        if ($p.text -and -not $p.thought) { $outText += $p.text }
+                    }
+                    if (-not $outText) {
+                        foreach ($p in $parsedResp.candidates[0].content.parts) {
+                            if ($p.text) { $outText += $p.text }
+                        }
                     }
                 }
                 if (-not $outText) {
@@ -223,9 +259,10 @@ function Invoke-Gemini {
                     break
                 }
 
-                $inTok = [int][Math]::Ceiling(($SystemPrompt.Length + $promptNow.Length) / 4.0)
-                $outTok = [int][Math]::Ceiling($outText.Length / 4.0)
-                $estCost = [Math]::Round((($inTok * 0.15 + $outTok * 0.60) / 1000000.0), 6)
+                $inTok = if ($parsedResp.usageMetadata -and $parsedResp.usageMetadata.promptTokenCount) { [int]$parsedResp.usageMetadata.promptTokenCount } else { [int][Math]::Ceiling(($SystemPrompt.Length + $promptNow.Length) / 4.0) }
+                $outTok = if ($parsedResp.usageMetadata -and $parsedResp.usageMetadata.candidatesTokenCount) { [int]$parsedResp.usageMetadata.candidatesTokenCount } else { [int][Math]::Ceiling($outText.Length / 4.0) }
+                $thoughtsTok = if ($parsedResp.usageMetadata -and $parsedResp.usageMetadata.thoughtsTokenCount) { [int]$parsedResp.usageMetadata.thoughtsTokenCount } else { 0 }
+                $estCost = [Math]::Round((($inTok * 0.15 + ($outTok + $thoughtsTok) * 0.60) / 1000000.0), 6)
 
                 if ($JsonMode) {
                     $cleanJson = Strip-JsonFences -Text $outText
@@ -234,7 +271,9 @@ function Invoke-Gemini {
                         return @{
                             model            = $model
                             latencyMs        = [int]$sw.ElapsedMilliseconds
-                            estimatedTokens  = ($inTok + $outTok)
+                            estimatedTokens  = ($inTok + $outTok + $thoughtsTok)
+                            thoughtsTokens   = $thoughtsTok
+                            thinkingLevel    = if ($skipThinking) { 'OFF' } else { $effThinking }
                             estimatedCostUsd = $estCost
                             data             = $dataObj
                         }
@@ -250,7 +289,9 @@ function Invoke-Gemini {
                     return @{
                         model            = $model
                         latencyMs        = [int]$sw.ElapsedMilliseconds
-                        estimatedTokens  = ($inTok + $outTok)
+                        estimatedTokens  = ($inTok + $outTok + $thoughtsTok)
+                        thoughtsTokens   = $thoughtsTok
+                        thinkingLevel    = if ($skipThinking) { 'OFF' } else { $effThinking }
                         estimatedCostUsd = $estCost
                         text             = $outText.Trim()
                     }
@@ -270,21 +311,39 @@ function Invoke-Gemini {
                     $httpResp.Close()
                 }
                 $lastError = "Model $model failed (HTTP $statusCode): $errDetail"
-                if ($statusCode -in @(429, 503, 504) -and $jTry -eq 1) {
-                    Write-Host "[RETRY] $model hit HTTP $statusCode, retrying after 2s..." -ForegroundColor Yellow
-                    Start-Sleep -Milliseconds 2200
+                if ($statusCode -eq 400 -and -not $skipThinking -and $errDetail -match '(?i)thinking') {
+                    Write-Host "[FALLBACK] $model rejected thinkingConfig; retrying without thinking..." -ForegroundColor Yellow
+                    $skipThinking = $true
                     continue
+                }
+                if ($statusCode -eq 429) {
+                    $script:ModelCooldownUntil[$model] = [DateTime]::UtcNow.AddSeconds(300)
+                    if (-not $isLastModel) {
+                        Write-Host "[COOLDOWN] $model hit HTTP 429 (300s cooldown), switching immediately..." -ForegroundColor Yellow
+                        break
+                    }
+                }
+                if ($statusCode -in @(503, 504)) {
+                    $script:ModelCooldownUntil[$model] = [DateTime]::UtcNow.AddSeconds(90)
+                    if (-not $isLastModel) {
+                        Write-Host "[COOLDOWN] $model hit HTTP $statusCode (90s cooldown), failing over immediately..." -ForegroundColor Yellow
+                        break
+                    } elseif ($jTry -eq 1) {
+                        Write-Host "[RETRY] $model hit HTTP $statusCode (last candidate), retrying after 2.2s..." -ForegroundColor Yellow
+                        Start-Sleep -Milliseconds 2200
+                        continue
+                    }
                 }
                 if ($statusCode -in @(0, 400, 404, 429, 500, 502, 503, 504)) {
                     Write-Host "[FALLBACK] $model failed (HTTP $statusCode), trying next candidate..." -ForegroundColor Yellow
-                    Start-Sleep -Milliseconds 1000
+                    Start-Sleep -Milliseconds 300
                     break
                 }
                 throw $lastError
             } catch {
                 $sw.Stop()
                 $lastError = "Model $model error: $($_.Exception.Message)"
-                Start-Sleep -Milliseconds 800
+                Start-Sleep -Milliseconds 400
                 break
             }
         }
@@ -952,10 +1011,10 @@ Return ONLY valid JSON:
 }
 '@
     $reAuditUsr = "DRAFT_HASH: $draftHash`nSTAGE 4 AUDIT:`n$($AuditData | ConvertTo-Json -Depth 12)`nEXACT VERDICT DRAFT:`n$($DraftData | ConvertTo-Json -Depth 15)"
-    $reAuditChain = Get-RoleModelChain -Role 'reaudit' -PreferredModel $StrongModel
+    $reAuditChain = Get-RoleModelChain -Role 'reaudit' -AvoidModel $StrongModel
     $reAuditModel = $reAuditChain[0]
     try {
-        $raRes = Invoke-Gemini -SystemPrompt $reAuditSys -UserPrompt $reAuditUsr -JsonMode $true -Temperature 0.0 -PreferredModel $reAuditChain[0] -CandidateChain $reAuditChain
+        $raRes = Invoke-Gemini -SystemPrompt $reAuditSys -UserPrompt $reAuditUsr -JsonMode $true -Temperature 0.0 -CandidateChain $reAuditChain -AvoidModel $StrongModel
         $reAuditModel = $raRes.model
         foreach ($f in @($raRes.data.openFlags)) {
             $fs = ([string]$f).Trim()
@@ -1330,6 +1389,8 @@ try {
                     seed            = $PIPELINE_SEED
                     projectId       = $ProjectId
                     hasApiKey       = [bool]$ApiKey
+                    thinkingLevel   = $DefaultThinkingLevel
+                    maxOutputTokens = $DefaultMaxOutputTokens
                     extractorModels = $ExtractorModelCandidates.ToArray()
                     analystModels   = $AnalystModelCandidates.ToArray()
                     strongModels    = $StrongModelCandidates.ToArray()
