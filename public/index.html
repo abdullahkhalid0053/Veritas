@@ -8,6 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/veritas-3d.css" />
 </head>
 <body>
   <div class="bmw-backdrop" aria-hidden="true"></div>
@@ -36,6 +37,7 @@
 
       <div class="masthead-actions">
         <span class="validation-seal status-unrun" id="validationStatusBadge" title="Derived strictly from deterministic validators and hash-locked post-draft re-audit">○ Unrun</span>
+        <button type="button" class="btn btn-quiet" id="toggle3dDeckBtn" aria-pressed="true">3D Telemetry Deck</button>
         <button type="button" class="btn btn-quiet" id="themeToggle" aria-pressed="false">Sky vivid mode</button>
         <button type="button" class="btn btn-quiet" id="sourcePanelToggle" aria-expanded="true" title="Toggle Source Panel (s)">Source panel</button>
         <div class="export-group">
@@ -147,6 +149,34 @@
 
     <!-- Center Case-Folder Sheet -->
     <main class="sheet" id="mainSheet">
+      <!-- Live 3D Forensic Pipeline & Evidence Constellation Deck -->
+      <section class="veritas-3d-deck" id="veritas3dDeck" aria-label="3D Forensic Telemetry Constellation">
+        <div class="veritas-3d-topbar">
+          <div class="veritas-3d-title-wrap">
+            <span class="veritas-3d-pulse"></span>
+            <span class="veritas-3d-title">3D Forensic Pipeline &amp; Evidence Constellation</span>
+            <span class="veritas-3d-sub">WebGL Telemetry</span>
+          </div>
+          <div class="veritas-3d-metrics">
+            <span class="vt-hud-pill">Spans: <strong id="vtHudSpans">—</strong></span>
+            <span class="vt-hud-pill">Entities: <strong id="vtHudEntities">—</strong></span>
+            <span class="vt-hud-pill">Timeline: <strong id="vtHudTimeline">—</strong></span>
+            <span class="vt-hud-pill">State: <strong id="vtHudStatus">Ready</strong></span>
+          </div>
+        </div>
+        <div class="veritas-3d-stage-wrap">
+          <canvas id="veritas3dCanvas"></canvas>
+          <div class="veritas-3d-legend">
+            <button type="button" class="vt-stage-chip" data-stage="extract" data-tab="tab-ledger">1. Extractor</button>
+            <button type="button" class="vt-stage-chip" data-stage="crossexamine" data-tab="tab-timeline">2. Cross-Examiner</button>
+            <button type="button" class="vt-stage-chip" data-stage="linkmap" data-tab="tab-matrix">3. Mechanism</button>
+            <button type="button" class="vt-stage-chip" data-stage="audit" data-tab="tab-contradictions">4. Adversary</button>
+            <button type="button" class="vt-stage-chip" data-stage="verdict" data-tab="tab-validation">5. Verdict</button>
+          </div>
+          <span class="veritas-3d-hint">Drag 3D scene to orbit &bull; Click stage chip to inspect</span>
+        </div>
+      </section>
+
       <!-- Physical Folder Tab Bar -->
       <div class="folder-tab-bar" role="tablist" aria-label="Investigation sections">
         <button type="button" role="tab" class="folder-tab active" aria-selected="true" data-tab="tab-intake">00 · Intake &amp; Parse</button>
@@ -662,6 +692,8 @@
 
   <div id="hoverTooltip" class="hover-tooltip hidden" role="tooltip"></div>
 
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
   <script src="/app.js"></script>
+  <script src="/veritas-3d.js"></script>
 </body>
 </html>

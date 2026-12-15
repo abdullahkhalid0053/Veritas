@@ -1,0 +1,185 @@
+/* VERITAS v7.0 — Interactive 3D Forensic Telemetry Constellation & Instrument Depth */
+
+.veritas-3d-deck {
+  position: relative;
+  margin-bottom: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--rule-strong);
+  background: linear-gradient(135deg, rgba(3, 105, 161, 0.94) 0%, rgba(12, 74, 110, 0.96) 55%, rgba(7, 89, 133, 0.94) 100%);
+  color: #f0f9ff;
+  overflow: hidden;
+  box-shadow: 0 18px 42px rgba(3, 105, 161, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: max-height 0.35s ease, opacity 0.28s ease, margin 0.28s ease;
+}
+
+.veritas-3d-deck.collapsed {
+  display: none;
+}
+
+.veritas-3d-topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 16px;
+  border-bottom: 1px solid rgba(125, 211, 252, 0.22);
+  background: rgba(7, 46, 74, 0.45);
+  backdrop-filter: blur(8px);
+}
+
+.veritas-3d-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.veritas-3d-pulse {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 12px #38bdf8;
+  animation: vtPulse 2s ease-in-out infinite;
+}
+
+@keyframes vtPulse {
+  0%, 100% { opacity: 0.65; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.25); }
+}
+
+.veritas-3d-title {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #ffffff;
+}
+
+.veritas-3d-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #bae6fd;
+}
+
+.veritas-3d-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.vt-hud-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(14, 165, 233, 0.2);
+  border: 1px solid rgba(125, 211, 252, 0.32);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: #e0f2fe;
+}
+
+.vt-hud-pill strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.veritas-3d-stage-wrap {
+  position: relative;
+  height: 230px;
+  width: 100%;
+  cursor: grab;
+  touch-action: pan-y;
+}
+
+.veritas-3d-stage-wrap:active {
+  cursor: grabbing;
+}
+
+#veritas3dCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.veritas-3d-legend {
+  position: absolute;
+  left: 14px;
+  bottom: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  pointer-events: none;
+}
+
+.vt-stage-chip {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: rgba(7, 46, 74, 0.72);
+  border: 1px solid rgba(125, 211, 252, 0.28);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: #bae6fd;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.vt-stage-chip:hover,
+.vt-stage-chip.active {
+  background: rgba(56, 189, 248, 0.34);
+  border-color: #7dd3fc;
+  color: #ffffff;
+}
+
+.veritas-3d-hint {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: rgba(186, 230, 253, 0.85);
+  pointer-events: none;
+}
+
+/* Precision 3D Perspective Tilt on Analytical Cards */
+.numeral-cell,
+.briefing-card,
+.cal-cell,
+.disposition-block,
+.audit-certificate {
+  transform-style: preserve-3d;
+  transition: transform 0.22s ease, box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+.numeral-cell:hover,
+.cal-cell:hover {
+  border-color: var(--accent-blue);
+  box-shadow: 0 10px 24px rgba(2, 132, 199, 0.16);
+}
+
+@media (max-width: 780px) {
+  .veritas-3d-stage-wrap {
+    height: 185px;
+  }
+  .veritas-3d-hint {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .veritas-3d-pulse {
+    animation: none;
+  }
+  .numeral-cell,
+  .briefing-card,
+  .cal-cell,
+  .disposition-block,
+  .audit-certificate {
+    transform: none !important;
+  }
+}
